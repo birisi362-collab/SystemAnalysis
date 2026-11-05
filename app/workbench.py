@@ -32,7 +32,7 @@ from .review_store import ReviewStore, ConflictError, ReviewIntakeError, now
 from .settings import ROOT, load_settings
 from .review_runner import run_review, review_summary
 from .engineering_workspace import current_document, workspace_fingerprint, engineering_context
-from .workspace_assistant import SYSTEM as ASSISTANT_SYSTEM, assistant_prompt, validate_answer
+from .workspace_assistant import assistant_prompt, run_assistant, assistant_failure
 from .tid_export import export_tid
 
 
@@ -295,10 +295,13 @@ def create_app(data_dir=None, dist_dir=None):
             controls[jid] = threading.Event()
 
         def worker_assistant():
+            diagnostics = []
             try:
                 job.update(status='running', started_at=now()); store.save_job(job)
-                client = LLMClient(**cfg, isolate=True, cancel_event=controls[jid], deadline=time.monotonic()+cfg['timeout'])
-                result = validate_answer(client.extract_json(ASSISTANT_SYSTEM, prompt), effective, body.mode)
+                deadline = time.monotonic()+cfg['timeout']
+                client = LLMClient(**{**cfg, 'response_kind':'assistant'}, isolate=True, cancel_event=controls[jid], deadline=deadline)
+                result = run_assistant(client, prompt, effective, body.mode, diagnostics,
+                                       cancel_event=controls[jid], deadline=deadline)
                 commands = body.pending_commands + result['commands']
                 result['commands'] = commands
                 if commands:
@@ -312,10 +315,11 @@ def create_app(data_dir=None, dist_dir=None):
                 turn.update(status='completed', result=result)
                 job.update(status='completed', message='Asistan yanıtı hazır. Önerileri sohbet panelinde inceleyin.')
             except Exception as exc:
-                code, message = review_failure(exc)
+                code, message = assistant_failure(exc) or review_failure(exc)
                 job.update(status='cancelled' if code=='CANCELLED' else 'failed', error_code=code, message=message)
                 turn.update(status=job['status'], error=message)
             finally:
+                job['assistant_diagnostics'] = diagnostics
                 job['finished_at'] = now()
                 store.save_conversation(pid, turn); store.save_job(job)
                 controls.pop(jid, None); cfg.pop('api_key', None)

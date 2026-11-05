@@ -485,6 +485,35 @@ class EngineeringTests(unittest.TestCase):
         self.assertIsNone(turn['result'])
         self.assertEqual(self.store.get(self.p['id'])['version'],0)
 
+    def test_assistant_recovers_wrong_envelope_without_modifying_project(self):
+        before=deepcopy(self.p['state'])
+        with patch('app.workbench.LLMClient') as client:
+            client.return_value.extract_json.side_effect=[{'findings':[]},{'answer':'Tasarımı açıklıyorum.'}]
+            response=self.client.post(self.url+'/assistant',headers=self.headers,
+                json=dict(version=0,message='Tasarımı açıkla.',profile='openrouter_nemotron'))
+            job=self.wait_job(response.json()['id'])
+            self.assertEqual(client.return_value.extract_json.call_count,2)
+            self.assertEqual(client.call_args.kwargs['response_kind'],'assistant')
+        self.assertEqual(job['status'],'completed',job)
+        self.assertEqual(job['assistant_diagnostics'][0]['code'],'SCHEMA')
+        self.assertEqual(self.store.get(self.p['id'])['state'],before)
+        self.assertEqual(self.store.conversation(self.p['id'])[-1]['result']['commands'],[])
+
+    def test_assistant_format_failure_is_specific_and_preserves_state(self):
+        with patch('app.workbench.LLMClient') as client:
+            client.return_value.extract_json.side_effect=LLMError('INVALID_JSON','bad final output')
+            response=self.client.post(self.url+'/assistant',headers=self.headers,
+                json=dict(version=0,message='Açıkla.',profile='openrouter_nemotron',api_key='TEST_SECRET'))
+            job=self.wait_job(response.json()['id'])
+            self.assertEqual(client.return_value.extract_json.call_count,2)
+        self.assertEqual(job['error_code'],'ASSISTANT_FORMAT')
+        turn=self.store.conversation(self.p['id'])[-1]
+        self.assertIn('biçim düzeltme',turn['error'])
+        self.assertNotIn('beklenen inceleme biçimi',turn['error'])
+        self.assertIsNone(turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['version'],0)
+        self.assertNotIn('TEST_SECRET',self.client.get('/api/jobs/'+job['id']+'/diagnostics').text)
+
     def test_tid_mode_rejects_architecture_commands(self):
         job,_,_=self.ask(dict(answer='Sil.',commands=[dict(action='delete_component',id='A',value={'cascade':True})]),mode='tid')
         self.assertEqual(job['status'],'failed')

@@ -18,12 +18,13 @@ class ModelIsolationTests(unittest.TestCase):
                 handler.rfile.read(int(handler.headers['Content-Length']))
                 self.request_started.set()
                 time.sleep(self.delay)
-                data=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':'{"findings":[]}'}}],'usage':{'completion_tokens':5}}).encode()
+                data=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':self.content}}],'usage':{'completion_tokens':5}}).encode()
                 try:
                     handler.send_response(200);handler.send_header('Content-Length',str(len(data)));handler.end_headers();handler.wfile.write(data)
                 except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
             def log_message(self,*args): pass
         self.delay=0
+        self.content='{"findings":[]}'
         self.request_started=threading.Event()
         self.server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
@@ -36,6 +37,14 @@ class ModelIsolationTests(unittest.TestCase):
         self.assertEqual(client.extract_json('system','user'),{'findings':[]})
         self.assertEqual(client.calls[0]['usage']['completion_tokens'],5)
         self.assertNotIn('TEST_SECRET',json.dumps(client.calls))
+
+    def test_assistant_text_decoding_survives_isolated_worker_boundary(self):
+        self.content='Merhaba, tasarımı birlikte inceleyebiliriz.'
+        client=LLMClient(self.url,model='fixture',isolate=True,timeout=5,response_kind='assistant')
+        result=client.extract_json('system','user')
+        self.assertEqual(result['answer'],self.content)
+        self.assertEqual(result['commands'],[])
+        self.assertEqual(client.calls[-1]['assistant_format'],'text')
 
     def test_native_worker_abort_becomes_error_instead_of_killing_parent(self):
         original=subprocess.Popen

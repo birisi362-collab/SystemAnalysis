@@ -1,12 +1,14 @@
 """Grounded conversation and proposals. Model output never commits project edits."""
 from copy import deepcopy
 import json
+import time
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from .engineering_workspace import engineering_context, upgrade_state, state_diff
 from .llm_client import LLMError
+from .assistant_response import TEXT_NOTICE
 from .validator import normalize
 
 
@@ -38,6 +40,8 @@ The engineer reviews and applies commands. Propose changes only when requested. 
 compare architecture changes and current requirements; propose targeted source edits only where needed.
 Never rewrite the entire document or turn every design detail into a requirement.
 Return one JSON object: {"answer":"Turkish explanation", "citations":[], "commands":[]}.
+Always include a nonempty answer string. citations and commands must be arrays (use [] when absent).
+Do not return analysis findings, a Markdown JSON envelope or additional top-level fields.
 Commands are {"action":..., "id":..., "value":..., "reason":"Turkish rationale"}.
 Allowed actions:
 - upsert_source: id=existing requirement_id or empty for a new source; value={requirement_id,text,section,original_id}.
@@ -74,7 +78,13 @@ def assistant_prompt(project, message, mode, history, selection, pending_command
 
 
 def validate_answer(raw, project, mode):
+    if isinstance(raw, dict):
+        # Providers sometimes emit null for unused optional arrays. Treat null
+        # as empty, without coercing strings/objects into executable proposals.
+        raw = {**raw, **{k: [] for k in ('citations', 'commands') if raw.get(k, []) is None}}
     result = AssistantResult.model_validate(raw).model_dump()
+    if not result['answer'].strip():
+        raise LLMError('SCHEMA', 'Assistant answer must not be blank.')
     catalogs = {name:{s['requirement_id']:s for s in entries} for name,entries in
                 [('current',project['state']['source_catalog']), ('original',project['original']['source_catalog'])]}
     for citation in result['citations']:
@@ -86,5 +96,53 @@ def validate_answer(raw, project, mode):
         'upsert_source','delete_source','upsert_component','upsert_connection',
         'delete_component','delete_connection','upsert_assumption'}
     if any(c.get('action') not in allowed for c in result['commands']):
-        raise ValueError('Sohbet önerisi izin verilmeyen bir işlem içeriyor.')
+        raise LLMError('ASSISTANT_COMMAND', 'Sohbet önerisi izin verilmeyen bir işlem içeriyor.')
     return result
+
+
+def run_assistant(client, prompt, project, mode, diagnostics, *, cancel_event=None, deadline=None):
+    """One bounded format retry; transport, quotation and edit checks remain strict."""
+    for attempt in range(2):
+        if cancel_event is not None and cancel_event.is_set():
+            raise LLMError('CANCELLED', 'Asistan yanıtı durduruldu.')
+        if deadline is not None and time.monotonic() >= deadline:
+            raise LLMError('TIME_BUDGET', 'Asistan yanıtı için süre doldu.')
+        try:
+            raw = client.extract_json(SYSTEM, prompt)
+            result = validate_answer(raw, project, mode)
+        except (ValidationError, LLMError) as exc:
+            code = getattr(exc, 'code', 'SCHEMA')
+            if code not in ('INVALID_JSON', 'SCHEMA'):
+                raise
+            # Persist only field paths/types, never inputs, prompts or secrets.
+            fields = [{'field': '.'.join(map(str, e['loc'])), 'type': e['type']}
+                      for e in exc.errors()] if isinstance(exc, ValidationError) else []
+            diagnostics.append(dict(attempt=attempt + 1, code=code, fields=fields))
+            if attempt:
+                raise LLMError('ASSISTANT_FORMAT', 'Assistant reply format failed after one correction.') from exc
+            prompt += ('\nFORMAT CORRECTION: The previous reply could not be used. '
+                       'Generate the answer to the same USER REQUEST again, as exactly one JSON object '
+                       'with answer (nonempty string), citations (array), commands (array). '
+                       'Use [] for unused arrays. No extra fields, no findings envelope, no code fence. '
+                       'Do not guess missing facts or change the requested engineering decision. '
+                       'Invalid fields: ' + json.dumps(fields, ensure_ascii=False))
+            continue
+        if isinstance(client.calls, list) and client.calls and client.calls[-1].get('assistant_format') == 'text':
+            result['response_notice'] = TEXT_NOTICE
+        return result
+
+
+def assistant_failure(exc):
+    """Chat failures must not masquerade as architecture-review schema failures."""
+    code = getattr(exc, 'code', type(exc).__name__)
+    messages = {
+        'ASSISTANT_FORMAT': 'Asistan yanıtı, bir biçim düzeltme denemesinden sonra da işlenemedi. Sorun sohbet yanıtının biçiminde; hiçbir değişiklik uygulanmadı.',
+        'QUOTE_MISMATCH': 'Asistan yanıtındaki alıntı TİD metniyle eşleşmedi. Yanıt ve değişiklik önerisi kullanılmadı.',
+        'ASSISTANT_COMMAND': 'Asistan bu işlemde desteklenmeyen bir değişiklik önerdi. Öneri kullanılmadı.',
+        'TRUNCATED': 'Asistan yanıtı çıktı sınırında kesildi. Model Ayarları alanından çıktı sınırını artırın veya daha dar bir soru sorun.',
+        'EMPTY_CONTENT': 'Model sohbet için görünür bir yanıt döndürmedi. Yalnızca düşünme içeriği veya boş çıktı kullanılmadı.',
+        'CANCELLED': 'Asistan yanıtı durduruldu.',
+        'TIME_BUDGET': 'Asistan yanıtı için toplam süre doldu.',
+        'TIMEOUT': 'Asistan yanıtı beklenirken süre sınırı aşıldı.',
+    }
+    return (code, messages[code] + ' Mevcut tasarım ve mühendis kararları korundu.') if code in messages else None

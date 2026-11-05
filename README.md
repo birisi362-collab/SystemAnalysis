@@ -69,6 +69,8 @@ Eski analizleri veya çalışma ZIP paketlerini **Belge aç** üzerinden modelde
 
 Model işlemleri iptal edilebilir; aynı anda bir model işi çalışır. Sohbet bağlamı en fazla 120.000 karakterdir; sınır aşılırsa açıklama gösterilir. Son sekiz sohbet turu model bağlamına alınır; bütün sohbet geçmişi yerel kayıtta ve çalışma ZIP paketinde korunur. Taşınan eski öneriler tarihçe olarak gösterilir; uygulanmak için güncel projede yeniden istenmelidir.
 
+Sohbet, düz metin yanıtları da gösterebilir; bu yanıtlarda uygulanabilir değişiklik paketi olmadığı ayrıca belirtilir. Tek ve tam bir JSON yanıtının etrafındaki kod bloğu/açıklama kabul edilir; eksik JSON veya yanlış sohbet alanları için aynı modelle en fazla bir biçim düzeltme çağrısı yapılır. İki çağrı aynı toplam süre ve iptal kontrolünü paylaşır. Bozuk değişiklik komutları tahmin edilerek onarılmaz; alıntı denetimi ve mühendis önizlemesi korunur. Sohbet biçim hataları değerlendirme biçim hatalarından ayrı açıklanır; teşhis kaydı yalnızca başarısız biçim denemelerinin alan adlarını ve hata türlerini içerir.
+
 ## Değerlendirme süresi ve hata durumları
 
 **Bağlantı ve gelişmiş seçenekler** içinde iki ayrı sınır bulunur:

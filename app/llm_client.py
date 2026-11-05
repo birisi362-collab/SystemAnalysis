@@ -10,6 +10,7 @@ import sysconfig
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 import requests
+from .assistant_response import AssistantFormatError, parse_assistant_content
 
 class LLMError(RuntimeError):
     def __init__(self, code, message):
@@ -20,7 +21,8 @@ class LLMClient:
     def __init__(self, base_url, api_key='', model='', timeout=180, json_mode=False,
                  extra_headers=None, ca_bundle=None, verify_ssl=True, max_tokens=8192,
                  include_reasoning=None, chat_completions_path='/chat/completions',
-                 chat_completions_url=None, max_retries=1, isolate=False, cancel_event=None, deadline=None, **kwargs):
+                 chat_completions_url=None, max_retries=1, isolate=False, cancel_event=None, deadline=None,
+                 response_kind='json', **kwargs):
         self.base_url=base_url.strip().rstrip('/'); self.api_key=api_key.strip(); self.model=model.strip()
         self.timeout=timeout; self.json_mode=json_mode; self.max_tokens=max_tokens
         self.extra_headers={k:v for k,v in (extra_headers or {}).items() if v}
@@ -28,6 +30,7 @@ class LLMClient:
         self.chat_completions_path=chat_completions_path; self.chat_completions_url=chat_completions_url
         self.max_retries=max_retries; self.calls=[]
         self.isolate=isolate; self.cancel_event=cancel_event; self.deadline=deadline
+        self.response_kind=response_kind
         self.session=requests.Session()
 
     @property
@@ -104,6 +107,12 @@ class LLMClient:
                 record['response']={'content':message.get('content'),'tool_calls':message.get('tool_calls')}
                 if choice.get('finish_reason')=='length': raise LLMError('TRUNCATED','Output token limit reached; increase max_tokens or reduce document size.')
                 content=self._extract_content(data)
+                if self.response_kind == 'assistant':
+                    try:
+                        result, record['assistant_format'] = parse_assistant_content(content)
+                    except AssistantFormatError as exc:
+                        raise LLMError(exc.code, str(exc)) from exc
+                    return result
                 return self._parse_json(content)
             except requests.exceptions.SSLError as exc:
                 record['error_code']='TLS'; raise LLMError('TLS','Certificate verification failed. Configure approved CA bundle.') from exc
@@ -126,7 +135,8 @@ class LLMClient:
         config=dict(base_url=self.base_url,api_key=self.api_key,model=self.model,timeout=remaining,
                     max_tokens=self.max_tokens,json_mode=self.json_mode,extra_headers=self.extra_headers,
                     ca_bundle=self.ca_bundle,verify_ssl=self.verify_ssl,include_reasoning=self.include_reasoning,
-                    chat_completions_path=self.chat_completions_path,chat_completions_url=self.chat_completions_url,max_retries=self.max_retries)
+                    chat_completions_path=self.chat_completions_path,chat_completions_url=self.chat_completions_url,max_retries=self.max_retries,
+                    response_kind=self.response_kind)
         payload=json.dumps(dict(settings=config,system=system,user=user),ensure_ascii=True)
         env=os.environ.copy()
         # Use the base executable directly so terminating a Windows venv redirector cannot leave its child running.

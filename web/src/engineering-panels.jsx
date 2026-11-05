@@ -1193,6 +1193,9 @@ export function AssistantPanel({
                   <p className="preserve-text">
                     {readableText(t.result.answer, project)}
                   </p>
+                  {t.result.response_notice && (
+                    <p className="notice amber">{t.result.response_notice}</p>
+                  )}
                   {t.result.citations?.map((c, i) => (
                     <blockquote key={i}>
                       <b>
