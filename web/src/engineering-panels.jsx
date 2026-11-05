@@ -11,6 +11,7 @@ import {
   Send,
 } from "lucide-react";
 import "./engineering.css";
+import { ReviewDiagnostics } from "./review-diagnostics.jsx";
 
 export const assumptionStates = {
   pending: "İnceleme bekliyor",
@@ -1047,7 +1048,8 @@ export function AssistantPanel({
     [turns, setTurns] = useState([]),
     [error, setError] = useState(""),
     [working, setWorking] = useState(false),
-    [expanded, setExpanded] = useState(false);
+    [expanded, setExpanded] = useState(false),
+    [diagnosticsId, setDiagnosticsId] = useState(null);
   const history = useRef(null),
     composer = useRef(null);
   const running = working || ["queued", "running"].includes(job?.status);
@@ -1245,6 +1247,27 @@ export function AssistantPanel({
                     project,
                   )}
                 </p>
+              )}
+              {!t.imported && (
+                <>
+                  <Button
+                    onClick={() =>
+                      setDiagnosticsId(diagnosticsId === t.id ? null : t.id)
+                    }
+                  >
+                    {diagnosticsId === t.id
+                      ? "İstek ayrıntılarını kapat"
+                      : "İstek ayrıntıları"}
+                  </Button>
+                  {diagnosticsId === t.id && (
+                    <ReviewDiagnostics
+                      job={{
+                        id: t.id,
+                        status: job?.id === t.id ? job.status : t.status,
+                      }}
+                    />
+                  )}
+                </>
               )}
             </article>
           ))}

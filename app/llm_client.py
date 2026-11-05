@@ -7,10 +7,12 @@ import time
 import subprocess
 import sys
 import sysconfig
+from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 import requests
 from .assistant_response import AssistantFormatError, parse_assistant_content
+from .transport_diagnostics import safe_calls, safe_usage, redact_text, progress_snapshot
 
 class LLMError(RuntimeError):
     def __init__(self, code, message):
@@ -22,7 +24,7 @@ class LLMClient:
                  extra_headers=None, ca_bundle=None, verify_ssl=True, max_tokens=8192,
                  include_reasoning=None, chat_completions_path='/chat/completions',
                  chat_completions_url=None, max_retries=1, isolate=False, cancel_event=None, deadline=None,
-                 response_kind='json', **kwargs):
+                 response_kind='json', on_progress=None, **kwargs):
         self.base_url=base_url.strip().rstrip('/'); self.api_key=api_key.strip(); self.model=model.strip()
         self.timeout=timeout; self.json_mode=json_mode; self.max_tokens=max_tokens
         self.extra_headers={k:v for k,v in (extra_headers or {}).items() if v}
@@ -31,6 +33,7 @@ class LLMClient:
         self.max_retries=max_retries; self.calls=[]
         self.isolate=isolate; self.cancel_event=cancel_event; self.deadline=deadline
         self.response_kind=response_kind
+        self.on_progress=on_progress
         self.session=requests.Session()
 
     @property
@@ -43,10 +46,21 @@ class LLMClient:
 
     def settings(self):
         url=urlsplit(self.chat_url)
-        return dict(model=self.model, endpoint=urlunsplit((url.scheme,url.hostname or '',url.path,'','')),
+        host=url.hostname or ''
+        if ':' in host: host='['+host+']'
+        if url.port: host+=':'+str(url.port)
+        return dict(model=self.model, endpoint=urlunsplit((url.scheme,host,url.path,'','')),
                     timeout=self.timeout, json_mode=self.json_mode, max_tokens=self.max_tokens,
                     max_retries=self.max_retries, temperature=0, include_reasoning=self.include_reasoning,
                     tls_verified=self.verify_ssl)
+
+    def _notify(self):
+        if self.on_progress:
+            self.on_progress(safe_calls(self.calls))
+
+    def _input_metrics(self, system, user):
+        return dict(system_chars=len(system), user_chars=len(user), input_chars=len(system)+len(user),
+                    input_utf8_bytes=len((system+user).encode('utf-8')))
 
     def extract_json(self, system_prompt, user_prompt):
         if self.isolate:
@@ -55,6 +69,7 @@ class LLMClient:
                      messages=[dict(role='system',content=system_prompt),dict(role='user',content=user_prompt)],stream=False)
         if self.json_mode: payload['response_format']={'type':'json_object'}
         if self.include_reasoning is not None: payload['reasoning']={'enabled':self.include_reasoning}
+        secrets=[self.api_key,*self.extra_headers.values()]
         headers={'Content-Type':'application/json',**self.extra_headers}
         if self.api_key: headers['Authorization']='Bearer '+self.api_key
         # Explain invalid copied settings without disclosing header values or credentials.
@@ -68,28 +83,46 @@ class LLMClient:
             if any(c in name+value for c in '\r\n'):
                 raise LLMError('INVALID_HEADER',label+' satır sonu içeriyor. Tek satırlık değeri yeniden girin.')
         for attempt in range(self.max_retries+1):
-            record={'attempt':attempt+1,'settings':self.settings(), 'request':payload.copy()}
+            record={'attempt':attempt+1,'settings':self.settings(), 'request':payload.copy(),
+                    'started_at':datetime.now(timezone.utc).isoformat(), 'phase':'waiting_response',
+                    **self._input_metrics(system_prompt,user_prompt)}
             self.calls.append(record); start=time.monotonic()
+            self._notify()
             try:
                 response=self.session.post(self.chat_url,headers=headers,json=payload,timeout=self.timeout,verify=self.verify)
-                record['http_status']=response.status_code
+                record.update(http_status=response.status_code, http_seconds=round(time.monotonic()-start,3), phase='response_received')
+                for header in ('x-request-id','request-id','x-correlation-id','traceparent'):
+                    value=response.headers.get(header)
+                    if isinstance(value,str) and value:
+                        record['request_id']=redact_text(value,secrets,200);break
                 try: data=response.json()
                 except ValueError: data=None
+                # Error responses may carry usage, model and provider codes too.
+                if isinstance(data,dict):
+                    record['usage']=safe_usage(data.get('usage'))
+                    for source,target in (('model','served_model'),('provider','provider')):
+                        if isinstance(data.get(source),str): record[target]=redact_text(data[source],secrets,200)
+                    error=data.get('error')
+                    details=error if isinstance(error,dict) else data
+                    for key in ('code','type'):
+                        value=details.get(key)
+                        if isinstance(value,(str,int,float)):
+                            record['provider_'+key]=redact_text(value,secrets,200)
                 if isinstance(data, dict) and data.get('error'):
                     error = data['error']
                     explanation = error.get('message', '') if isinstance(error, dict) else str(error)
                     if isinstance(explanation, str):
-                        if self.api_key:
-                            explanation = explanation.replace(self.api_key, '[gizlendi]')
-                        explanation = re.sub(r'(?i)(bearer\s+|sk-[a-z0-9_-]*)\S*', '[gizlendi]', explanation)
-                        record['provider_message'] = explanation[:1000]
+                        record['provider_message'] = redact_text(explanation,secrets)
+                if not response.ok and not record.get('provider_message'):
+                    record['provider_message']=redact_text(response.text,secrets)
+                self._notify()
                 if response.status_code in (429,500,502,503,504):
                     if attempt < self.max_retries:
                         try: delay=float(response.headers.get('Retry-After',2**attempt))
                         except ValueError: delay=2**attempt
                         if delay <= 30:
-                            record['error_code']='RETRYABLE_HTTP'; time.sleep(max(0,delay)); continue
-                    raise LLMError('RATE_LIMIT' if response.status_code==429 else 'SERVICE_UNAVAILABLE',f'HTTP {response.status_code}: quota/capacity error; model quality was not evaluated.')
+                            record.update(error_code='RETRYABLE_HTTP',phase='retry_wait',retry_delay_seconds=max(0,delay)); self._notify(); time.sleep(max(0,delay)); continue
+                    raise LLMError('RATE_LIMIT' if response.status_code==429 else 'SERVICE_UNAVAILABLE',f'HTTP {response.status_code}: model service or gateway rejected the request; inspect the provider response.')
                 if response.status_code in (400,422) and 'response_format' in payload and attempt < self.max_retries:
                     body=response.text.lower()
                     if 'response_format' in body or 'json_object' in body:
@@ -102,7 +135,8 @@ class LLMClient:
                 # Never record headers, credentials, or hidden reasoning. Keep final output + usage.
                 choices=data.get('choices') or []
                 choice=choices[0] if choices else {}
-                record.update(usage=data.get('usage'),served_model=data.get('model'),provider=data.get('provider'),finish_reason=choice.get('finish_reason'))
+                record.update(finish_reason=choice.get('finish_reason'),phase='parsing_response')
+                self._notify()
                 message=choice.get('message') or {}
                 record['response']={'content':message.get('content'),'tool_calls':message.get('tool_calls')}
                 if choice.get('finish_reason')=='length': raise LLMError('TRUNCATED','Output token limit reached; increase max_tokens or reduce document size.')
@@ -112,18 +146,25 @@ class LLMClient:
                         result, record['assistant_format'] = parse_assistant_content(content)
                     except AssistantFormatError as exc:
                         raise LLMError(exc.code, str(exc)) from exc
-                    return result
-                return self._parse_json(content)
+                    record['phase']='completed';return result
+                result=self._parse_json(content)
+                record['phase']='completed';return result
             except requests.exceptions.SSLError as exc:
+                record.update(exception_type=type(exc).__name__,transport_message=redact_text(str(exc),secrets))
                 record['error_code']='TLS'; raise LLMError('TLS','Certificate verification failed. Configure approved CA bundle.') from exc
             except requests.exceptions.Timeout as exc:
+                record.update(exception_type=type(exc).__name__,transport_message=redact_text(str(exc),secrets))
                 record['error_code']='TIMEOUT'; raise LLMError('TIMEOUT','Request timed out. No automatic retry to avoid duplicate inference.') from exc
             except requests.exceptions.RequestException as exc:
+                record.update(exception_type=type(exc).__name__,transport_message=redact_text(str(exc),secrets))
                 record['error_code']='NETWORK'; raise LLMError('NETWORK','Network request failed.') from exc
             except LLMError as exc:
                 record['error_code']=exc.code; raise
             finally:
                 record['seconds']=round(time.monotonic()-start,3)
+                if record.get('error_code') and record['phase']!='retry_wait':
+                    record['failure_stage']=record['phase'];record['phase']='failed'
+                self._notify()
 
     def _isolated_json(self, system, user):
         start=time.monotonic()
@@ -132,6 +173,18 @@ class LLMClient:
             raise LLMError('CANCELLED','Değerlendirme durduruldu.')
         if remaining<=0:
             raise LLMError('TIME_BUDGET','Toplam değerlendirme süresi doldu; kalan bölümler saklandı.')
+        previous=list(self.calls)
+        self.calls=previous+[dict(attempt=1,settings=self.settings(),phase='starting_worker',
+                                 started_at=datetime.now(timezone.utc).isoformat(),**self._input_metrics(system,user))]
+        self._notify()
+        latest=None
+        def ingest(stderr):
+            nonlocal latest
+            snapshot=progress_snapshot(stderr)
+            if snapshot is not None and snapshot!=latest:
+                latest=snapshot
+                self.calls=previous+snapshot
+                self._notify()
         config=dict(base_url=self.base_url,api_key=self.api_key,model=self.model,timeout=remaining,
                     max_tokens=self.max_tokens,json_mode=self.json_mode,extra_headers=self.extra_headers,
                     ca_bundle=self.ca_bundle,verify_ssl=self.verify_ssl,include_reasoning=self.include_reasoning,
@@ -142,10 +195,13 @@ class LLMClient:
         # Use the base executable directly so terminating a Windows venv redirector cannot leave its child running.
         root=Path(__file__).resolve().parents[1]
         env['PYTHONPATH']=os.pathsep.join([str(root),sysconfig.get_path('purelib'),sysconfig.get_path('platlib')])
-        process=subprocess.Popen([getattr(sys,'_base_executable',sys.executable),'-s','-m','app.llm_worker'],
-                                 stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
-                                 encoding='utf-8',cwd=root,env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        process=None
+        output=errors=''
+        complete=False
         try:
+            process=subprocess.Popen([getattr(sys,'_base_executable',sys.executable),'-s','-m','app.llm_worker'],
+                                     stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=subprocess.PIPE,text=True,
+                                     encoding='utf-8',cwd=root,env=env,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
             first=True
             while True:
                 if self.cancel_event and self.cancel_event.is_set():
@@ -156,27 +212,44 @@ class LLMClient:
                 try:
                     output,errors=process.communicate(payload if first else None,timeout=min(.25,max(.01,remaining-(time.monotonic()-start))))
                     break
-                except subprocess.TimeoutExpired:
+                except subprocess.TimeoutExpired as exc:
                     first=False
+                    ingest(exc.stderr)
+            ingest(errors)
             if process.returncode!=0 or not output.strip():
                 code='TLS_RUNTIME' if 'OPENSSL_' in errors else 'WORKER_EXIT'
                 raise LLMError(code,'Model bağlantısını yürüten işlem durdu. Uygulama ve kayıtlar korunuyor; Python bağlantı ortamını kontrol edin.')
             try: result=json.loads(output)
             except ValueError as exc: raise LLMError('WORKER_EXIT','Model bağlantı işlemi geçerli sonuç döndürmedi.') from exc
-            self.calls.extend(result.get('calls',[]))
+            self.calls=previous+result.get('calls',[])
+            complete=True
             if result.get('error_code'):
                 raise LLMError(result['error_code'],result.get('message','Model isteği tamamlanamadı.'))
             return result['result']
         except LLMError as exc:
-            if not self.calls or self.calls[-1].get('error_code')!=exc.code:
-                self.calls.append(dict(settings=self.settings(),error_code=exc.code,seconds=round(time.monotonic()-start,3)))
+            if process and not complete:
+                if process.poll() is None: process.kill()
+                output,errors=process.communicate()
+                ingest(errors)
+            if len(self.calls)>len(previous):
+                last=self.calls[-1]
+                if last.get('error_code')!=exc.code:
+                    try:
+                        elapsed=(datetime.now(timezone.utc)-datetime.fromisoformat(last['started_at'])).total_seconds()
+                    except (KeyError,ValueError,TypeError):
+                        elapsed=time.monotonic()-start
+                    last.update(error_code=exc.code,failure_stage=last.get('phase'),phase='failed',
+                                seconds=round(max(0,elapsed),3))
+            self._notify()
             raise
         finally:
-            if process.poll() is None:
+            if process and process.poll() is None:
                 process.kill()
-                process.communicate()
-            for pipe in (process.stdin,process.stdout,process.stderr):
-                if pipe: pipe.close()
+                output,errors=process.communicate()
+                if not complete: ingest(errors)
+            if process:
+                for pipe in (process.stdin,process.stdout,process.stderr):
+                    if pipe: pipe.close()
 
     def test_connection(self):
         # Tests actual JSON output, not merely HTTP 200; shares model settings.

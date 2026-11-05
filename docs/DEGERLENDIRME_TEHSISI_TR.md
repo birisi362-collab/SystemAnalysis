@@ -11,6 +11,16 @@ Yeni değerlendirme, mühendis tasarımını ve kararlarını değiştirmez. Kul
 5. Çalışırken geçen süreyi, tamamlanan bölüm sayısını ve toplam süre sınırını izleyebilirsiniz. **Değerlendirmeyi durdur** devam eden yerel isteği keser; tamamlanan bölüm sonuçlarını ve kalan işleri saklar. Henüz bitmemiş model yanıtı sonuç sayılmaz. Sağlayıcı tarafında üretimin veya ücretlendirmenin durduğu garanti edilmez.
 6. Bağlantı kesilirse arayüz bunu açıkça belirtir, ilerleme göstergesini durdurur ve aynı işin durumuna yeniden bağlanmayı dener. Yeni değerlendirmeyi kendiliğinden başlatmaz. `run_app.bat` ile servisi açtıktan sonra yarım kalan değerlendirmeye **Eksik bölümleri yeniden dene** ile devam edebilirsiniz.
 
+## Başarısız model çağrısını inceleme
+
+Sohbette ilgili mesajın altındaki **İstek ayrıntıları** düğmesini, ilk analiz veya yeniden değerlendirmede **Değerlendirme ayrıntıları** düğmesini açın. Bu alan işlem sürerken yenilenir; hata, süre aşımı ve iptal sonrasında da saklanır. **Teşhis kaydını indir (JSON)** ile aynı kayıt indirilebilir.
+
+Her HTTP denemesi için model/servis adresi, başlangıç zamanı, geçen süre, girdi karakteri ve UTF-8 bayt sayısı, çıktı/süre sınırları, HTTP durum kodu, varsa sağlayıcı hata kodu ve açıklaması, sunucunun istek kimliği, bağlantı hata türü ve son bilinen aşama gösterilir. Yeniden denemeler ayrı kayıtlardır. Örneğin `20.01` sağlayıcı tarafından hata kodu alanında döndürülürse **Sağlayıcı hata kodu** olarak; 20,01 saniyelik süre ise süre alanında görünür. Bunların anlamı birbirinden çıkarılmaz. Sunucu istek kimliği, kurum içi model sunucusunun günlükleriyle eşleştirmeye yardımcı olur.
+
+Token kullanımı hata yanıtında bildirilmişse de korunur. Sağlayıcı `usage` döndürmediyse **Sağlayıcı bildirmedi** yazılır; bilinmeyen kullanım sıfır olarak gösterilmez. Bazı denemeler kullanım bildirmediyse toplamın eksik olduğu belirtilir. Karakter/bayt sayısı token tahmini değildir. Mevcut bağlantı tam yanıt beklediğinden, sunucu yanıt vermeden bağlantı kesilirse o ana kadar üretilmiş gerçek çıktı/düşünme tokenları istemciden öğrenilemez; bunun için sunucu günlüğü veya sağlayıcının kullanım/akış desteği gerekir.
+
+Bağlantı alt işleminin aşama kayıtları ana uygulamaya aktarılır. Yerel iptal veya toplam süre sınırı alt işlemi kapatsa da o ana kadarki teşhis bilgisi korunur. Bu özetler istek metni, API anahtarı, HTTP yetkilendirme başlıkları veya gizli düşünme içeriğini içermez; hata açıklamalarında bilinen anahtarlar maskelenir. Önceki sürümlerde kaybolmuş bilgiler geriye dönük üretilemez.
+
 ## Davranış
 
 - Bölüm başlığındaki **Kapsam: Bütün tasarım** incelemeye gönderilen kapsamı belirtir. **Yanıtta kabul edilmeyen sonuçlar var** ise model yanıtının kabul durumudur; tasarımın kısmen çalıştığı anlamına gelmez.

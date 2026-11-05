@@ -1,26 +1,116 @@
 import React, { useEffect, useState } from "react";
 import { api } from "./workspace-ui.jsx";
 import { reviewSectionStatus, reviewSectionCounts } from "./review-status.js";
+import { tokenValue, tokenTotal, callPhase } from "./transport-metrics.js";
 
 const format = (value) =>
   Number.isFinite(value) ? value.toLocaleString("tr-TR") : "Kayıt yok";
+
+function TransportCall({ call, index }) {
+  return (
+    <div className="review-call">
+      <h4>
+        HTTP denemesi {index + 1} · {callPhase(call.phase)}
+      </h4>
+      <p>Model: {call.served_model || call.settings?.model || "Kayıt yok"}</p>
+      <p>Servis: {call.settings?.endpoint || "Kayıt yok"}</p>
+      {call.started_at && (
+        <p>
+          İstek başlangıcı: {new Date(call.started_at).toLocaleString("tr-TR")}
+        </p>
+      )}
+      <p>
+        HTTP: {call.http_status ?? "Yanıt durumu alınmadı"} · Süre:{" "}
+        {format(call.seconds ?? call.http_seconds)} saniye
+      </p>
+      <p>
+        Girdi: {tokenValue(call.usage?.prompt_tokens)} token · Çıktı:{" "}
+        {tokenValue(call.usage?.completion_tokens)} token
+      </p>
+      <p>
+        Gönderilen metin: {format(call.input_chars)} karakter · UTF-8:{" "}
+        {format(call.input_utf8_bytes)} bayt
+      </p>
+      <p>
+        Çıktı sınırı: {format(call.settings?.max_tokens)} token · Süre sınırı:{" "}
+        {format(call.settings?.timeout)} saniye
+      </p>
+      {call.failure_stage && (
+        <p>Kesilmeden önceki aşama: {callPhase(call.failure_stage)}</p>
+      )}
+      {call.http_seconds !== undefined && (
+        <p>
+          Tam HTTP yanıtının alınmasına kadar: {format(call.http_seconds)}{" "}
+          saniye
+        </p>
+      )}
+      {call.retry_delay_seconds !== undefined && (
+        <p>
+          Yeniden deneme beklemesi: {format(call.retry_delay_seconds)} saniye
+        </p>
+      )}
+      {call.exception_type && <p>Bağlantı hata türü: {call.exception_type}</p>}
+      {call.transport_message && (
+        <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+          {call.transport_message}
+        </pre>
+      )}
+      {(call.error_code || call.finish_reason) && (
+        <p>
+          Uygulama kodu / bitiş nedeni: {call.error_code || call.finish_reason}
+        </p>
+      )}
+      {call.provider_code !== undefined && (
+        <p>Sağlayıcı hata kodu: {call.provider_code}</p>
+      )}
+      {call.provider_type && <p>Sağlayıcı hata türü: {call.provider_type}</p>}
+      {call.request_id && <p>Sunucu istek kimliği: {call.request_id}</p>}
+      {call.usage?.completion_tokens_details?.reasoning_tokens !==
+        undefined && (
+        <p>
+          Düşünme tokenı:{" "}
+          {tokenValue(call.usage.completion_tokens_details.reasoning_tokens)}
+        </p>
+      )}
+      {call.provider_message && (
+        <>
+          <b>Sağlayıcının açıklaması</b>
+          <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
+            {call.provider_message}
+          </pre>
+        </>
+      )}
+    </div>
+  );
+}
 
 export function ReviewDiagnostics({ job }) {
   const [detail, setDetail] = useState(null),
     [error, setError] = useState("");
   useEffect(() => {
     let active = true;
-    api(`/jobs/${job.id}/diagnostics`)
-      .then((value) => {
-        if (active) setDetail(value);
-      })
-      .catch((e) => {
-        if (active) setError(e.message);
-      });
+    let timer;
+    setDetail(null);
+    setError("");
+    const read = () =>
+      api(`/jobs/${job.id}/diagnostics`)
+        .then((value) => {
+          if (active) {
+            setDetail(value);
+            setError("");
+            if (["queued", "running"].includes(value.status))
+              timer = setTimeout(read, 1500);
+          }
+        })
+        .catch((e) => {
+          if (active) setError(e.message);
+        });
+    read();
     return () => {
       active = false;
+      clearTimeout(timer);
     };
-  }, [job.id]);
+  }, [job.id, job.status]);
   if (error)
     return (
       <div className="drawer-body" role="alert">
@@ -32,23 +122,34 @@ export function ReviewDiagnostics({ job }) {
   return (
     <div className="drawer-body review-diagnostics">
       <p>{detail.message}</p>
+      {detail.mode !== "assistant" && (
+        <p>
+          Bu ekran incelemenin kapsamını ve model yanıtının kabul durumunu
+          gösterir. Kabul edilmeyen çıktılar tasarım hatası olarak bulgu
+          listesine eklenmez. Ret nedenlerini aşağıda görebilirsiniz.
+        </p>
+      )}
       <p>
-        Bu ekran incelemenin kapsamını ve model yanıtının kabul durumunu
-        gösterir. Kabul edilmeyen çıktılar tasarım hatası olarak bulgu listesine
-        eklenmez. Ret nedenlerini aşağıda görebilirsiniz.
+        Token sayıları yalnızca sağlayıcının bildirdiği kullanımdır. Yanıt
+        alınmadığında gerçek girdi/çıktı tokenı bilinemeyebilir; karakter ve
+        bayt sayıları token tahmini değildir.
       </p>
       <dl className="review-metrics">
+        {detail.mode !== "assistant" && (
+          <div>
+            <dt>Yeni eklenen bulgu</dt>
+            <dd>{format(detail.added_findings)}</dd>
+          </div>
+        )}
+        {detail.mode !== "assistant" && (
+          <div>
+            <dt>Kabul edilmeyen bulgu / öneri</dt>
+            <dd>{format(detail.excluded_findings)}</dd>
+          </div>
+        )}
         <div>
-          <dt>Yeni eklenen bulgu</dt>
-          <dd>{format(detail.added_findings)}</dd>
-        </div>
-        <div>
-          <dt>Kabul edilmeyen bulgu / öneri</dt>
-          <dd>{format(detail.excluded_findings)}</dd>
-        </div>
-        <div>
-          <dt>Model çağrısı</dt>
-          <dd>{format(detail.calls)}</dd>
+          <dt>HTTP denemesi (yeniden denemeler dahil)</dt>
+          <dd>{format(detail.transport_attempts ?? detail.calls)}</dd>
         </div>
         <div>
           <dt>Her çağrı için çıktı sınırı</dt>
@@ -56,14 +157,14 @@ export function ReviewDiagnostics({ job }) {
         </div>
         <div>
           <dt>Toplam girdi tokenı</dt>
-          <dd>{format(detail.token_usage?.prompt_tokens)}</dd>
+          <dd>{tokenTotal(detail, "prompt_tokens")}</dd>
         </div>
         <div>
           <dt>Toplam çıktı tokenı</dt>
-          <dd>{format(detail.token_usage?.completion_tokens)}</dd>
+          <dd>{tokenTotal(detail, "completion_tokens")}</dd>
         </div>
       </dl>
-      {!report && (
+      {!report && !detail.transport_calls?.length && (
         <p>
           Bu eski kayıtta ayrıntılı teşhis tutulmamış. Yeni değerlendirmelerde
           bölüm ve bulgu bazında nedenler saklanacak.
@@ -73,6 +174,14 @@ export function ReviewDiagnostics({ job }) {
         <p>
           Hata kodu: <code>{detail.error_code}</code>
         </p>
+      )}
+      {!!detail.transport_calls?.length && (
+        <section>
+          <h3>Model bağlantısı ve HTTP denemeleri</h3>
+          {detail.transport_calls.map((call, i) => (
+            <TransportCall key={i} call={call} index={i} />
+          ))}
+        </section>
       )}
       {report?.sections?.length > 0 && (
         <>

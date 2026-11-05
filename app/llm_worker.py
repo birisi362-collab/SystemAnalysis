@@ -8,7 +8,11 @@ def main():
         import truststore
         truststore.inject_into_ssl()
     from .llm_client import LLMClient, LLMError
-    client=LLMClient(**payload['settings'])
+    from .transport_diagnostics import PROGRESS_PREFIX
+    def report(calls):
+        sys.stderr.write(PROGRESS_PREFIX+json.dumps(calls,ensure_ascii=True)+'\n')
+        sys.stderr.flush()
+    client=LLMClient(**payload['settings'],on_progress=report)
     try:
         result=client.extract_json(payload['system'],payload['user'])
         output={'result':result,'calls':client.calls}

@@ -18,13 +18,17 @@ class ModelIsolationTests(unittest.TestCase):
                 handler.rfile.read(int(handler.headers['Content-Length']))
                 self.request_started.set()
                 time.sleep(self.delay)
-                data=json.dumps({'choices':[{'finish_reason':'stop','message':{'content':self.content}}],'usage':{'completion_tokens':5}}).encode()
+                data=json.dumps(self.payload if self.payload is not None else {'choices':[{'finish_reason':'stop','message':{'content':self.content}}],'usage':{'completion_tokens':5}}).encode()
                 try:
-                    handler.send_response(200);handler.send_header('Content-Length',str(len(data)));handler.end_headers();handler.wfile.write(data)
+                    handler.send_response(self.http_status);handler.send_header('Content-Length',str(len(data)))
+                    handler.send_header('X-Request-ID','local-request-42');handler.send_header('Retry-After','0')
+                    handler.end_headers();handler.wfile.write(data)
                 except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
             def log_message(self,*args): pass
         self.delay=0
         self.content='{"findings":[]}'
+        self.payload=None
+        self.http_status=200
         self.request_started=threading.Event()
         self.server=ThreadingHTTPServer(('127.0.0.1',0),Handler)
         self.thread=threading.Thread(target=self.server.serve_forever,daemon=True);self.thread.start()
@@ -62,6 +66,9 @@ class ModelIsolationTests(unittest.TestCase):
         start=time.monotonic()
         with self.assertRaises(LLMError) as caught: client.extract_json('s','u')
         timer.join();self.assertEqual(caught.exception.code,'CANCELLED');self.assertLess(time.monotonic()-start,2)
+        self.assertEqual(client.calls[-1]['input_chars'],2)
+        self.assertEqual(client.calls[-1]['failure_stage'],'waiting_response')
+        self.assertNotIn('request',client.calls[-1])
 
     def test_total_deadline_stops_request_even_if_call_timeout_is_large(self):
         self.delay=3
@@ -69,6 +76,20 @@ class ModelIsolationTests(unittest.TestCase):
         start=time.monotonic()
         with self.assertRaises(LLMError) as caught: client.extract_json('s','u')
         self.assertEqual(caught.exception.code,'TIME_BUDGET');self.assertLess(time.monotonic()-start,2)
+        self.assertEqual(client.calls[-1]['input_chars'],2)
+        self.assertIsNone(client.calls[-1].get('usage'))
+
+    def test_error_telemetry_and_usage_survive_worker_boundary(self):
+        self.http_status=503
+        self.payload={'error':{'code':'20.01','message':'internal engine busy'},'usage':{'prompt_tokens':89}}
+        events=[]
+        client=LLMClient(self.url,model='fixture',isolate=True,timeout=5,max_retries=0,on_progress=events.append)
+        with self.assertRaises(LLMError): client.extract_json('s','u')
+        self.assertEqual(len(client.calls),1)
+        self.assertEqual(client.calls[-1]['provider_code'],'20.01')
+        self.assertEqual(client.calls[-1]['usage']['prompt_tokens'],89)
+        self.assertEqual(client.calls[-1]['request_id'],'local-request-42')
+        self.assertTrue(events)
 
 
 class ModelIsolationApiTests(unittest.TestCase):
@@ -123,3 +144,22 @@ class ModelIsolationApiTests(unittest.TestCase):
         next_job=self.wait_job(self.start_review())
         self.assertEqual(next_job['status'],'completed',next_job)
         self.assertEqual(next_job['completed_sections'],1)
+
+    def test_failed_internal_assistant_keeps_usage_and_provider_details_in_job(self):
+        self.http_status=503
+        self.payload={'error':{'code':'20.01','message':'engine stopped Bearer TEST_SECRET'},'usage':{'prompt_tokens':17}}
+        response=self.client.post(f"/api/projects/{self.p['id']}/assistant",headers=self.headers,
+            json=dict(version=self.p['version'],message='Tasarımı açıkla.',profile='internal_example',
+                      model='local',base_url=self.url,api_key='TEST_SECRET'))
+        self.assertEqual(response.status_code,200,response.text)
+        job=self.wait_job(response.json()['id'])
+        self.assertEqual(job['status'],'failed',job)
+        self.assertEqual(job['error_code'],'SERVICE_UNAVAILABLE')
+        self.assertEqual(job['transport_attempts'],2)
+        self.assertEqual(job['token_usage']['prompt_tokens'],34)
+        self.assertIsNone(job['token_usage']['completion_tokens'])
+        self.assertEqual(job['transport_calls'][-1]['http_status'],503)
+        self.assertEqual(job['transport_calls'][-1]['provider_code'],'20.01')
+        detail=self.client.get('/api/jobs/'+job['id']+'/diagnostics').text
+        self.assertNotIn('TEST_SECRET',detail)
+        self.assertEqual(self.client.get('/api/projects/'+self.p['id']).json()['state'],self.p['state'])

@@ -808,7 +808,9 @@ export default function App() {
           {job.mode === "assistant" && (
             <Button onClick={() => askAssistant(null)}>Yanıtı aç</Button>
           )}
-          {(job.mode === "review" || job.calls !== undefined) && (
+          {(job.mode === "review" ||
+            job.calls !== undefined ||
+            job.transport_calls?.length > 0) && (
             <Button onClick={() => setDrawer("diagnostics")}>
               Değerlendirme ayrıntıları
             </Button>

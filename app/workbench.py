@@ -34,6 +34,7 @@ from .review_runner import run_review, review_summary
 from .engineering_workspace import current_document, workspace_fingerprint, engineering_context
 from .workspace_assistant import assistant_prompt, run_assistant, assistant_failure
 from .tid_export import export_tid
+from .transport_diagnostics import summarize_calls
 
 
 class FrontendStaticFiles(StaticFiles):
@@ -101,7 +102,7 @@ def review_failure(exc):
     messages = {
         'PROVIDER_ERROR':'Model sağlayıcısı inceleme çağrısında hata döndürdü. Bir süre sonra yeniden deneyin veya farklı model profili seçin.',
         'RATE_LIMIT':'Model hizmetinin kota veya istek sınırına ulaşıldı. Bir süre bekleyin ya da hesabınızdaki kotayı kontrol edin.',
-        'SERVICE_UNAVAILABLE':'Model hizmeti şu anda isteği tamamlayamıyor. Daha sonra yeniden deneyin veya farklı profil seçin.',
+        'SERVICE_UNAVAILABLE':'Model hizmeti veya ağ geçidi isteği tamamlayamadı. Ayrıntılarda HTTP durumunu ve sağlayıcının hata açıklamasını inceleyin.',
         'AUTHENTICATION':'API anahtarı kabul edilmedi. Seçtiğiniz sağlayıcının geçerli anahtarını girin.',
         'ACCESS_DENIED':'Hesabınızın seçilen modele erişimi yok. Model erişimini kontrol edin veya başka profil seçin.',
         'ENDPOINT_OR_MODEL':'Model veya servis adresi bulunamadı. Profildeki model adını ve adresi kontrol edin.',
@@ -142,6 +143,11 @@ def create_app(data_dir=None, dist_dir=None):
     executor = ThreadPoolExecutor(max_workers=1, thread_name_prefix='architecture-analysis')
     job_lock = threading.Lock()
     controls = {}
+
+    def record_transport(job, calls, persist=True):
+        if isinstance(calls,list):
+            job.update(summarize_calls(calls))
+            if persist: store.save_job(job)
 
     @asynccontextmanager
     async def lifespan(app):
@@ -289,17 +295,19 @@ def create_app(data_dir=None, dist_dir=None):
             turn = dict(id=jid, message=body.message, mode=body.mode, version=body.version,
                         actor=body.actor, created=now(), status='queued', result=None)
             job = dict(id=jid, created=now(), project_id=pid, mode='assistant', status='queued',
-                       message='Proje asistanı yanıt hazırlıyor.', timeout=body.timeout,
+                       message='Proje asistanı yanıt hazırlıyor.', timeout=body.timeout,max_tokens=body.max_tokens,
                        profile=body.profile, model=cfg.get('model'), base_version=body.version)
             store.save_conversation(pid, turn); store.save_job(job)
             controls[jid] = threading.Event()
 
         def worker_assistant():
             diagnostics = []
+            client=None
             try:
                 job.update(status='running', started_at=now()); store.save_job(job)
                 deadline = time.monotonic()+cfg['timeout']
-                client = LLMClient(**{**cfg, 'response_kind':'assistant'}, isolate=True, cancel_event=controls[jid], deadline=deadline)
+                client = LLMClient(**{**cfg, 'response_kind':'assistant'}, isolate=True, cancel_event=controls[jid], deadline=deadline,
+                                   on_progress=lambda calls: record_transport(job,calls))
                 result = run_assistant(client, prompt, effective, body.mode, diagnostics,
                                        cancel_event=controls[jid], deadline=deadline)
                 commands = body.pending_commands + result['commands']
@@ -319,6 +327,7 @@ def create_app(data_dir=None, dist_dir=None):
                 job.update(status='cancelled' if code=='CANCELLED' else 'failed', error_code=code, message=message)
                 turn.update(status=job['status'], error=message)
             finally:
+                if client is not None: record_transport(job,client.calls,persist=False)
                 job['assistant_diagnostics'] = diagnostics
                 job['finished_at'] = now()
                 store.save_conversation(pid, turn); store.save_job(job)
@@ -378,6 +387,7 @@ def create_app(data_dir=None, dist_dir=None):
             store.save_job(job)
 
         def worker():
+            client=None
             try:
                 job['status'] = 'running'
                 job['started_at']=now()
@@ -389,7 +399,8 @@ def create_app(data_dir=None, dist_dir=None):
                         report=json.loads(report_path.read_text(encoding='utf-8'))
                         job.update(active_section=report.get('active_section'), completed_sections=sum(s['status'] in ('completed','partial') for s in report['sections']), total_sections=report.get('total_sections'))
                     store.save_job(job)
-                client = FixtureClient(ROOT/'evaluation/cases/dev_01.fixture.json') if body.demo else LLMClient(**cfg,isolate=True,cancel_event=controls[jid],deadline=time.monotonic()+cfg['timeout'])
+                client = FixtureClient(ROOT/'evaluation/cases/dev_01.fixture.json') if body.demo else LLMClient(**cfg,isolate=True,cancel_event=controls[jid],deadline=time.monotonic()+cfg['timeout'],
+                    on_progress=lambda calls: record_transport(job,calls))
                 final = run(str(source), str(out), client, two_pass=body.two_pass, progress=progress)
                 project = store.import_run(out)
                 job.update(status='partial' if final.review_status in ('failed','partial') else 'completed', project_id=project['id'], message='İnceleme hazır.' if final.review_status not in ('failed','partial') else 'Mimari hazır; değerlendirme yanıtı tamamen işlenemedi. Ayrıntıları inceleyebilirsiniz.')
@@ -398,8 +409,6 @@ def create_app(data_dir=None, dist_dir=None):
                     report=json.loads(report_path.read_text(encoding='utf-8'))
                     job['message'] = 'Mimari hazır. ' + review_summary(report)
                     job.update(review_report=report, calls=report['calls'], accepted_findings=len(report['analysis']['findings']), excluded_findings=len(report['excluded']), added_findings=len(report['analysis']['findings']), can_retry_missing=bool(report['retry_tasks']), architecture_fingerprint=fingerprint(project['state']['architecture']), workspace_fingerprint=workspace_fingerprint(project['state']))
-                    calls=[c for s in report['sections'] for c in s.get('transport',[])]
-                    job['token_usage']={k:sum((c.get('usage') or {}).get(k,0) or 0 for c in calls) for k in ('prompt_tokens','completion_tokens','total_tokens')}
                     failure=next((s for s in reversed(report['sections']) if s.get('error_code')),None)
                     if failure:
                         code, explanation=review_failure(LLMError(failure['error_code'],'Review incomplete'))
@@ -412,6 +421,7 @@ def create_app(data_dir=None, dist_dir=None):
                     message='Analiz durduruldu. Mimari çıkarımı tamamlanmadı; Belge aç ile yeniden başlatabilirsiniz.'
                 job.update(status='cancelled' if code=='CANCELLED' else 'failed', error_code=code, message=message)
             finally:
+                if client is not None: record_transport(job,client.calls,persist=False)
                 job['finished_at']=now()
                 job['active_section']=None
                 controls.pop(jid,None)
@@ -497,7 +507,8 @@ def create_app(data_dir=None, dist_dir=None):
                     state = store.apply(state, project['original'], dict(action=('delete_' if change['action']=='remove' else 'upsert_')+change['kind'], id=change['id'] if old else '', actor='Yapay zekâ', reason='Öneri ön kontrolü', value={'cascade':True} if change['action']=='remove' else obj))
             try:
                 job.update(status='running',started_at=now()); store.save_job(job)
-                client = LLMClient(**cfg,isolate=True,cancel_event=controls[job['id']],deadline=time.monotonic()+cfg['timeout'])
+                client = LLMClient(**cfg,isolate=True,cancel_event=controls[job['id']],deadline=time.monotonic()+cfg['timeout'],
+                    on_progress=lambda calls: record_transport(job,calls))
                 prior = previous.get('review_report') if previous else None
                 # No saved section means a crash happened before any result: use the current compact plan.
                 retry_tasks=prior['retry_tasks'] if prior and prior['sections'] else None
@@ -535,14 +546,10 @@ def create_app(data_dir=None, dist_dir=None):
                 job['finished_at']=now()
                 job['active_section']=None
                 controls.pop(job['id'],None)
-                if client and client.calls:
-                    last = client.calls[-1]
-                    if isinstance(last, dict):
-                        job['finish_reason'] = last.get('finish_reason')
-                        usage = last.get('usage') or {}
-                        calls = [c for c in client.calls if isinstance(c, dict)]
-                        job['token_usage'] = {k:sum((c.get('usage') or {}).get(k, 0) or 0 for c in calls) for k in ('prompt_tokens','completion_tokens','total_tokens')}
-                        job['reasoning_tokens'] = sum(((c.get('usage') or {}).get('completion_tokens_details') or {}).get('reasoning_tokens', 0) or 0 for c in calls)
+                if client is not None:
+                    record_transport(job,client.calls,persist=False)
+                    if isinstance(client.calls,list) and client.calls:
+                        job['finish_reason']=client.calls[-1].get('finish_reason')
                 store.save_job(job); cfg.pop('api_key',None)
         executor.submit(worker_review)
         return job_view(job)
