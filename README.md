@@ -42,7 +42,7 @@ Başka bir servis varsayılan portu kullanıyorsa farklı port seçebilirsiniz. 
 ## Güncel çalışma akışı
 
 1. **Belge aç** ile TXT, DOCX veya metin içeren PDF seçin. Aynı pencereden kaydedilmiş bir çalışma, önceki analiz çıktısı veya çalışma ZIP paketi de açılabilir.
-2. Model profilini seçip **Analizi başlat** düğmesine basın. İlk aşama mimariyi çıkarır; ikinci aşama kaynak metinle birlikte değerlendirip mühendislik bulguları üretir. Anahtarsız denemek için **Bağlantı ve gelişmiş seçenekler → Örnek verilerle çevrimdışı dene** seçeneğini kullanın.
+2. Model profilini seçip **Analizi başlat** düğmesine basın. Belge açıldığında ilk mimari çıkarılır. Aynı işlemde bulgu üretmek için ikinci tur kutusunu işaretleyebilirsiniz. Anahtarsız denemek için **Bağlantı ve gelişmiş seçenekler → Örnek verilerle çevrimdışı dene** seçeneğini kullanın.
 3. Solda kaynak belgeyi, ortada etkileşimli şemayı, sağda seçilen öğenin ayrıntılarını ve önerileri görün. Kaynak metne veya şema öğesine tıklayarak ilişkili bilgileri inceleyin.
 4. Bileşen ve bağlantıları seçerek düzenleyin; araç çubuğundan yeni öğe ekleyin. Bağlantı yönü düzenlenebilir; çift yönlü ve aynı iki birim arasındaki birden fazla bağlantı desteklenir. Şemayı sürükleyerek yerleştirebilir veya otomatik yerleşim kullanabilirsiniz.
 5. **Öneriler ve notlar** bölümündeki bulguyu açın, açıklamasını ve varsa değişiklik önerisini inceleyin. Öneriyi önizleyip **Uygula** ile tasarıma ekleyin. Kendi inceleme notlarınızı da ekleyebilirsiniz.
@@ -50,6 +50,12 @@ Başka bir servis varsayılan portu kullanıyorsa farklı port seçebilirsiniz. 
 7. Düzenlenmiş tasarımı tekrar inceletmek için **Yeni değerlendirme** başlatın. Yeni bulgular öneri listesine eklenir; mevcut şema kendiliğinden değiştirilmez.
 
 Ana çalışma alanı otomatik validasyon uyarılarını çözme veya kaynak ilişkilerini tek tek kanıtlama üzerine kurulmaz. Model yanıtındaki biçim, kaynak alıntısı ve öğe kimliği sorunları uygulama içinde denetlenir; kullanılamayan sonuçlar **Değerlendirme ayrıntıları** içinde açıklanır.
+
+### İlk mimari ve istek sayısı
+
+Standart Nemotron profili 12.000, iç ağ DeepSeek profili 3.000 kaynak karakterine kadar tüm maddeleri ilk istekte birlikte gönderir. Bu eşik profildeki `whole_document_chars` alanıyla değiştirilebilir. Uzun belgelerde veya ilk yanıt kesildiğinde uygulama küçük gruplara geçer. İşlem kaydındaki `extraction_prompt_version` alanı kullanılan yolu, `whole_document_fallback` varsa geçiş nedenini gösterir.
+
+Parçalı çıkarımda uygulama modelin verdiği bileşen ve bağlantı kayıtlarını yerelde işler. Kaynak alıntısını ve uçları doğrulayamadığı kayıtlar için grubu kısmi olarak saklayabilir. Önceki V4 işleminin notları diskte duruyorsa **İlk mimariye devam et** ile aynı profil üzerinden kullanılabilir. Günlük ücretsiz istek kotası dolduğunda uygulama aynı HTTP isteğini otomatik olarak tekrarlamaz.
 
 ## TİD, varsayımlar ve proje asistanı
 

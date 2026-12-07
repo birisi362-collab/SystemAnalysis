@@ -139,12 +139,8 @@ SOURCE REQUIREMENTS
 {catalog}
 ===================
 
-Before producing JSON, perform an internal checklist for every connection:
-- identify the literal source and target from the sentence meaning;
-- identify any explicit protocol/interface;
-- attach the exact requirement ID as evidence;
-- do not omit a named protocol.
-Then return ONLY valid JSON with this structure:
+Use the source names in their original language. Preserve distinct flows, their directions, protocols and exact evidence.
+Return only valid JSON with this structure:
 {{
   "system_name": "string",
   "purpose": "string or null",

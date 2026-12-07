@@ -13,7 +13,7 @@ from .prompts import EXTRACTION_SYSTEM_PROMPT, extraction_user_prompt
 from .renderer import write_outputs
 from .review_runner import run_review, check_proposed_changes
 
-PROMPT_VERSION='v7.1'
+PROMPT_VERSION='v7.2'
 EXTRACTION_CHECKPOINT = 'extraction_checkpoint.json'
 
 
@@ -69,7 +69,35 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
             staged = path.with_suffix('.tmp')
             staged.write_text(architecture.model_dump_json(indent=2), encoding='utf-8')
             staged.replace(path)
-        if getattr(llm, "scoped_review", False) is True:
+        scoped = getattr(llm, 'scoped_extraction', None)
+        if not isinstance(scoped, bool):
+            scoped = getattr(llm, 'scoped_review', False) is True
+        adaptive = getattr(llm, 'adaptive_extraction', False) is True
+        whole_limit = getattr(llm, 'whole_document_chars', 0)
+        use_whole = (adaptive and scoped and not resume_from and type(whole_limit) is int
+                     and 0 < sum(len(entry.text) for entry in entries) <= whole_limit)
+        arch = None
+        if use_whole:
+            from .scoped_extraction import SPLIT_ERRORS, grounded_fragment
+            note('İlk mimari, tüm kaynaklar birlikte değerlendirilerek çıkarılıyor.')
+            metadata['extraction_prompt_version'] = 'whole-document'
+            try:
+                candidate = ArchitectureModel.model_validate(call(EXTRACTION_SYSTEM_PROMPT, user))
+                checked, warnings = grounded_fragment(candidate, entries)
+                if (not checked.components or len(checked.components) != len(candidate.components)
+                        or len(checked.connections) != len(candidate.connections)):
+                    raise LLMError('EXTRACTION_EVIDENCE', 'Tüm belge çıktısında eksik kaynak veya bağlantı ucu var.')
+                arch = checked
+                if warnings:
+                    metadata['extraction_quality_notes'] = [dict(source_ids=[e.requirement_id for e in entries],
+                                                                  codes=warnings)]
+            except (ValidationError, LLMError) as exc:
+                code = getattr(exc, 'code', 'SCHEMA')
+                if code not in SPLIT_ERRORS | {'GATEWAY_TIMEOUT', 'TIMEOUT', 'CONTEXT_LIMIT'}:
+                    raise
+                metadata['whole_document_fallback'] = code
+                note('Tek istekte kullanılabilir mimari alınamadı. Küçük kaynak gruplarına geçiliyor.')
+        if scoped and arch is None:
             from .scoped_extraction import extract_groups
             metadata['incomplete_extraction_groups'] = incomplete_groups
             snapshot = read_extraction_checkpoint(resume_from) if resume_from else None
@@ -77,8 +105,7 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
                              or snapshot.get('catalog_sha256') != metadata['catalog_sha256']):
                 raise LLMError('RESUME_SOURCE_CHANGED', 'Kaynak belge değişti. Güncel belge için yeni analiz başlatın.')
             staged_extraction = getattr(llm, "two_stage_extraction", False) is True
-            adaptive = getattr(llm, "adaptive_extraction", False) is True
-            metadata['extraction_prompt_version'] = 'scoped-v4' if adaptive else ('scoped-v3' if staged_extraction else 'scoped-v2')
+            metadata['extraction_prompt_version'] = 'scoped-v5' if adaptive else ('scoped-v3' if staged_extraction else 'scoped-v2')
             metadata['extraction_quality_notes'] = snapshot.get('quality_notes', []) if snapshot else []
 
             def save_state(state):
@@ -92,8 +119,9 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
             arch = extract_groups(entries, call, note, incomplete_groups, checkpoint=save_architecture,
                                   quality_notes=metadata['extraction_quality_notes'], staged=staged_extraction,
                                   adaptive=adaptive, token_ceiling=getattr(llm, 'max_tokens', None),
-                                  resume=snapshot, save_state=save_state)
-        else:
+                                  resume=snapshot, save_state=save_state,
+                                  initial_group_size=8 if 'nemotron' in str(getattr(llm, 'model', '')).lower() else 3)
+        elif not scoped:
             if resume_from:
                 raise LLMError('RESUME_PROFILE', 'Devam etmek için bölümlü çıkarımı destekleyen profili kullanın.')
             arch = ArchitectureModel.model_validate(call(EXTRACTION_SYSTEM_PROMPT,user))

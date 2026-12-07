@@ -47,7 +47,12 @@ class LLMClient:
         self.extraction_stage=extraction_stage
         self.idle_timeout_only=idle_timeout_only
         self.adaptive_extraction=adaptive_extraction
+        # Count source characters, independent of the provider's output token budget.
+        self.whole_document_chars = kwargs.get('whole_document_chars', 12000 if 'nemotron' in self.model.lower() else 3000)
+        if type(self.whole_document_chars) is not int or self.whole_document_chars < 0:
+            raise ValueError('whole_document_chars must be a non-negative integer')
         self.scoped_review = kwargs.get("scoped_review", "deepseek" in self.model.lower())
+        self.scoped_extraction = kwargs.get("scoped_extraction", self.scoped_review)
         self.stream_include_usage=stream_include_usage
         self.thinking_options={key: value for key, value in (
             ('chat_template_kwargs', chat_template_kwargs), ('thinking_token_budget', thinking_token_budget),
@@ -183,8 +188,15 @@ class LLMClient:
                 if not response.ok and not record.get('provider_message'):
                     record['provider_message']=redact_text(response.text,secrets)
                 self._notify()
+                if response.status_code in (400, 413, 422) and (
+                    response.status_code == 413 or record.get('provider_code') == 'context_length_exceeded'
+                    or 'maximum context length' in record.get('provider_message', '').lower()
+                ):
+                    raise LLMError('CONTEXT_LIMIT', 'İstek modelin giriş bağlamı sınırını aştı.')
                 if response.status_code == 504:
                     raise LLMError('GATEWAY_TIMEOUT', 'HTTP 504: model gateway timed out. The request was not retried.')
+                if response.status_code == 429 and 'free-models-per-day' in record.get('provider_message', '').lower():
+                    raise LLMError('RATE_LIMIT', 'Sağlayıcının günlük ücretsiz istek kotası doldu. Otomatik tekrar durduruldu.')
                 if response.status_code in (429,500,502,503):
                     if attempt < self.max_retries:
                         try: delay=float(response.headers.get('Retry-After',2**attempt))

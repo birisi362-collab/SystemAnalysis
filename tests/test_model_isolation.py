@@ -254,21 +254,12 @@ class ModelIsolationApiTests(unittest.TestCase):
             {'id': 'meter', 'name': 'Sayaç', 'evidence': [
                 {'requirement_id': 'G-1', 'quote': 'Sayaç ölçümü kaydedecektir.'}
             ]}], 'connections': []}, ensure_ascii=False)
-        public_notes = 'SYS | Ölçüm\nUNIT | meter | Sayaç | component | G-1 | Sayaç ölçümü kaydedecektir.'
         requests = []
 
         def events(payload):
             requests.append(payload)
-            if payload.get('reasoning_effort') == 'low':
-                return [
-                    {'choices': [{'delta': {'content': '<think>PRIVATE'}}]},
-                    {'choices': [{'delta': {'content': '</think>```text\n' + public_notes + '\n```'}, 'finish_reason': 'stop'}]},
-                    b'[DONE]',
-                ]
-            content = '{"components":[],"connections":[],"system_name":"Ölçüm"}' if len(requests) == 2 else body
             return [
-                {'choices': [{'delta': {'content': content[:20]}}]},
-                {'choices': [{'delta': {'content': content[20:]}, 'finish_reason': 'stop'}]},
+                {'choices': [{'delta': {'content': '<think>PRIVATE</think>' + body}, 'finish_reason': 'stop'}]},
                 b'[DONE]',
             ]
 
@@ -280,13 +271,11 @@ class ModelIsolationApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         job = self.wait_job(response.json()['id'])
         self.assertEqual(job['status'], 'completed', job)
-        self.assertEqual([payload['reasoning_effort'] for payload in requests], ['low', 'none', 'none'])
-        self.assertTrue(all(payload['stream'] for payload in requests))
-        self.assertTrue(all('temperature' not in payload for payload in requests))
-        self.assertEqual(requests[1]['messages'][1], requests[2]['messages'][1])
-        self.assertNotIn('PRIVATE', str(requests))
-        self.assertIn('UNIT | meter', requests[1]['messages'][1]['content'])
-        self.assertNotIn('JSON shape:', requests[0]['messages'][1]['content'])
+        self.assertEqual(len(requests), 1)
+        self.assertEqual(requests[0]['reasoning_effort'], 'low')
+        self.assertTrue(requests[0]['stream'])
+        self.assertNotIn('temperature', requests[0])
+        self.assertIn('SOURCE REQUIREMENTS', requests[0]['messages'][1]['content'])
         project = self.client.get('/api/projects/' + job['project_id']).json()
         self.assertEqual(project['state']['architecture']['components'][0]['name'], 'Sayaç')
         diagnostics = self.client.get('/api/jobs/' + job['id'] + '/diagnostics').text
@@ -295,9 +284,8 @@ class ModelIsolationApiTests(unittest.TestCase):
         record = Path(job['output_path'])/'run_record.json'
         saved = record.read_text(encoding='utf-8')
         self.assertNotIn('PRIVATE', saved)
-        self.assertIn(public_notes, json.loads(saved)['exchanges'][0]['parsed']['answer'])
-        traces = json.loads(diagnostics)['transport_calls']
-        self.assertEqual([trace['settings']['extraction_stage'] for trace in traces], ['notes', 'format', 'format'])
+        self.assertEqual(json.loads(saved)['metadata']['extraction_prompt_version'], 'whole-document')
+        self.assertEqual(len(json.loads(diagnostics)['transport_calls']), 1)
 
     def test_adaptive_extraction_retries_visible_truncation_and_resumes_remaining_groups(self):
         source = self.root/'resume.txt'
@@ -307,6 +295,8 @@ class ModelIsolationApiTests(unittest.TestCase):
 
         def events(payload):
             prompt = payload['messages'][1]['content']
+            if 'SOURCE REQUIREMENTS' in prompt:
+                return [{'choices': [{'delta': {'content': '{'}, 'finish_reason': 'length'}]}, b'[DONE]']
             rows = json.loads(prompt.splitlines()[0].removeprefix('Source records: '))
             ids = [row['id'] for row in rows]
             observed.append((ids, payload['max_tokens'], payload['reasoning_effort']))

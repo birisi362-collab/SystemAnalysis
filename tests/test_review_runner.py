@@ -104,6 +104,16 @@ class ReviewRunnerTests(unittest.TestCase):
         self.assertTrue(report['sections'][0]['cross_review_incomplete'])
         self.assertEqual(len(report['retry_tasks']), 1)
 
+    def test_free_daily_quota_never_spends_a_second_request(self):
+        client = LLMClient('https://example.test', model='test', max_retries=2)
+        response = Mock(status_code=429, ok=False, headers={})
+        response.json.return_value = {'error': {'message': 'Rate limit exceeded: free-models-per-day.'}}
+        with patch.object(client.session, 'post', return_value=response) as post:
+            with self.assertRaises(LLMError) as raised:
+                client.extract_json('system', 'document')
+        self.assertEqual(raised.exception.code, 'RATE_LIMIT')
+        self.assertEqual(post.call_count, 1)
+
     def test_quota_stops_remaining_calls_and_retry_keeps_completed_section(self):
         tasks = [task('Bir', self.entries), task('İki', self.entries), task('Üç', self.entries)]
         client = Mock(calls=[])

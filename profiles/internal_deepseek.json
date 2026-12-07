@@ -5,6 +5,7 @@
   "scoped_review": true,
   "two_stage_extraction": true,
   "adaptive_extraction": true,
+  "whole_document_chars": 3000,
   "request_timeout": 600,
   "analysis_timeout": 0,
   "reasoning_effort": "low",

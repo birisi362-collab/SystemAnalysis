@@ -411,11 +411,11 @@ def create_app(data_dir=None, dist_dir=None):
                 cfg[key] = supplied
         if not body.demo and ('YOUR-' in cfg.get('model', '') or 'YOUR-' in cfg.get('base_url', '')):
             raise ValueError('İç ağ profili için gerçek sunucu ve model bilgisini girin.')
-        scoped = cfg.get('scoped_review', 'deepseek' in cfg['model'].lower()) is True
+        scoped = cfg.get('scoped_extraction', cfg.get('scoped_review', 'deepseek' in cfg['model'].lower())) is True
         request_timeout = body.request_timeout if body.request_timeout is not None else cfg.get('request_timeout')
         independent_timeout = scoped and not body.demo and request_timeout is not None
         total_timeout = (body.analysis_timeout if body.analysis_timeout is not None else cfg.get('analysis_timeout', 0)) if independent_timeout else body.timeout
-        two_pass = previous['two_pass'] if previous else body.two_pass
+        two_pass = previous['two_pass'] if previous and 'two_pass' not in body.model_fields_set else body.two_pass
         if independent_timeout:
             cfg.update(timeout=request_timeout, idle_timeout_only=True)
         with job_lock:

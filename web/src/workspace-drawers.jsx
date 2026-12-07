@@ -26,7 +26,7 @@ export function StartPanel({
     [error, setError] = useState("");
   const profile =
     resumeJob?.profile || retryJob?.profile || modelSettings.profile;
-  const twoPass = value.two_pass ?? profile !== "internal_deepseek";
+  const twoPass = value.two_pass ?? false;
   const set = (k, v) => setValue((s) => ({ ...s, [k]: v }));
   const receive = async (file) => {
     if (!file) return;
@@ -143,7 +143,7 @@ export function StartPanel({
           </select>
         </Field>
         <Button onClick={onModelSettings}>Model Ayarları</Button>
-        {!reevaluate && !resumeJob && (
+        {!reevaluate && (
           <label className="check">
             <input
               type="checkbox"

@@ -75,6 +75,48 @@ class ScopedReviewTests(unittest.TestCase):
         self.assertIsNone(arch.connections[0].protocol)
         self.assertEqual(notes[0]['codes'], ['EXTRACTION_ENDPOINT', 'EXTRACTION_EVIDENCE', 'EXTRACTION_PROTOCOL'])
 
+    def test_prohibited_protocol_does_not_become_an_active_protocol(self):
+        entry = RequirementEntry('TID-031', 'A sends measurements to B. Bu arayüzde MQTT kullanılmaz.')
+        notes = ('UNIT | a | A | component | TID-031 | A sends\n'
+                 'UNIT | b | B | external | TID-031 | to B\n'
+                 f'FLOW | f | a | b | unidirectional | data | MQTT | ölçüm | TID-031 | {entry.text}')
+        warnings = []
+        result = extract_groups([entry], Mock(return_value={'answer': notes}), lambda _: None,
+                                quality_notes=warnings, staged=True, adaptive=True)
+        self.assertIsNone(result.connections[0].protocol)
+        self.assertIn('EXTRACTION_PROTOCOL', warnings[0]['codes'])
+
+    def test_real_world_note_variants_keep_directed_flows_without_format_calls(self):
+        entry = RequirementEntry('TID-025', 'Tarife servisi fiyatları HTTPS ile sayaca gönderir.')
+        notes = ('UNIT | t | Tarife servisi | external service | TID-025 | "Tarife servisi"\n'
+                 'UNIT | m | Sayaç | meter | TID-025 | sayaca\n'
+                 'FLOW | f | t | m | sender-to-receiver | notification | HTTPS | Fiyat | TID-025 | '
+                 '"Tarife servisi fiyatları HTTPS ile sayaca gönderir."')
+        call = Mock(return_value={'answer': notes})
+        result = extract_groups([entry], call, lambda _: None, staged=True, adaptive=True)
+        self.assertEqual(call.call_count, 1)
+        self.assertEqual(result.components[0].category, 'external')
+        edge, = result.connections
+        self.assertEqual((edge.source, edge.target, edge.protocol), ('t', 'm', 'HTTPS'))
+
+    def test_partial_records_survive_and_are_replaced_after_resume(self):
+        entry = RequirementEntry('TID-003', 'A sends a pulse to B.')
+        notes = ('UNIT | a | A | meter | TID-003 | A sends\n'
+                 'UNIT | b | B | collector | TID-003 | to B\n'
+                 'FLOW | f | a | b | unidirectional | pulse | - | pulse | TID-003 | a pulse')
+        call = Mock(side_effect=[{'answer': notes + '\nFLOW | malformed'}, {}])
+        checkpoint = {}
+        incomplete = []
+        part = extract_groups([entry], call, lambda _: None, incomplete, staged=True, adaptive=True,
+                              save_state=lambda state: checkpoint.update(json.loads(json.dumps(state))))
+        self.assertEqual([e.label for e in part.connections], ['pulse'])
+        self.assertEqual(incomplete[0]['error_code'], 'EXTRACTION_PARTIAL')
+        fixed = Mock(return_value={'answer': notes.replace('| pulse | TID-003', '| repaired pulse | TID-003')})
+        complete = extract_groups([entry], fixed, lambda _: None, [], staged=True, adaptive=True,
+                                  resume=checkpoint)
+        self.assertEqual([e.label for e in complete.connections], ['repaired pulse'])
+        self.assertEqual(fixed.call_count, 1)
+
     def test_deadline_preserves_valid_architecture_and_pending_sources(self):
         quote = 'İstasyon 1 sıcaklığı kaydedecektir.'
         partial = dict(system_name='Demo', components=[dict(id='reader', name='İstasyon 1',
