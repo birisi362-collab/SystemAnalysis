@@ -19,6 +19,10 @@ Her HTTP denemesi için model/servis adresi, başlangıç zamanı, geçen süre,
 
 Token kullanımı hata yanıtında bildirilmişse de korunur. Sağlayıcı `usage` döndürmediyse **Sağlayıcı bildirmedi** yazılır; bilinmeyen kullanım sıfır olarak gösterilmez. Bazı denemeler kullanım bildirmediyse toplamın eksik olduğu belirtilir. Karakter/bayt sayısı token tahmini değildir. Mevcut bağlantı tam yanıt beklediğinden, sunucu yanıt vermeden bağlantı kesilirse o ana kadar üretilmiş gerçek çıktı/düşünme tokenları istemciden öğrenilemez; bunun için sunucu günlüğü veya sağlayıcının kullanım/akış desteği gerekir.
 
+İç ağda uzun süren bir sohbeti teşhis ederken aynı TİD, soru ve model profiliyle yalnızca **Çıktı token sınırı** değerini örneğin 4.096 yapıp karşılaştırın. Bu değer yanıt bütçesidir ve TİD metnini kısaltmaz. Çalışan başka bir istemciyle karşılaştırırken tam servis adresini, model adını, çıktı sınırını ve yanıtın akışla alınıp alınmadığını kontrol edin.
+
+**İstek ayrıntıları** altında HTTP başlıklarının ve tam yanıtın alınma süreleri ayrı gösterilir. HTTP `504`, ağ geçidinin üst sunucudan zamanında yanıt alamadığını bildirir. `TIME_BUDGET`, Atölye’nin toplam süre sınırına ulaştığını gösterir. Başlıklar ulaşmışsa HTTP durumu ve sağlayıcının döndürdüğü istek kimliği gövde yarım kalsa da kayıtta kalır. Sunucu ekibi bu kimliği veya istek başlangıç saatini kullanarak kuyruk, model işlemesi ve ağ geçidi sürelerini karşılaştırabilir.
+
 Bağlantı alt işleminin aşama kayıtları ana uygulamaya aktarılır. Yerel iptal veya toplam süre sınırı alt işlemi kapatsa da o ana kadarki teşhis bilgisi korunur. Bu özetler istek metni, API anahtarı, HTTP yetkilendirme başlıkları veya gizli düşünme içeriğini içermez; hata açıklamalarında bilinen anahtarlar maskelenir. Önceki sürümlerde kaybolmuş bilgiler geriye dönük üretilemez.
 
 ## Davranış

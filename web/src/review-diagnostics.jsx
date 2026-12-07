@@ -38,6 +38,11 @@ function TransportCall({ call, index }) {
       {call.failure_stage && (
         <p>Kesilmeden önceki aşama: {callPhase(call.failure_stage)}</p>
       )}
+      {call.header_seconds !== undefined && (
+        <p>
+          HTTP başlıklarının alınmasına kadar: {format(call.header_seconds)} saniye
+        </p>
+      )}
       {call.http_seconds !== undefined && (
         <p>
           Tam HTTP yanıtının alınmasına kadar: {format(call.http_seconds)}{" "}

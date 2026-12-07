@@ -8,7 +8,7 @@ import re
 PROGRESS_PREFIX = 'WORKBENCH_TELEMETRY '
 TOKEN_FIELDS = ('prompt_tokens', 'completion_tokens', 'total_tokens')
 CALL_FIELDS = ('attempt', 'settings', 'started_at', 'phase', 'failure_stage', 'seconds',
-               'http_status', 'http_seconds', 'request_id', 'provider_code', 'provider_type',
+               'http_status', 'header_seconds', 'http_seconds', 'request_id', 'provider_code', 'provider_type',
                'provider_message', 'error_code', 'finish_reason', 'served_model', 'provider',
                'input_chars', 'system_chars', 'user_chars', 'input_utf8_bytes', 'usage',
                'exception_type', 'transport_message', 'retry_delay_seconds')

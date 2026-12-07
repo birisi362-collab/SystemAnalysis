@@ -176,8 +176,8 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
           />
         </Field>
         <p className="micro">
-          Modelin bağlam ve çıktı kapasitesi ile ağ geçidinin zaman aşımı ayrıca
-          geçerlidir.
+          Bu değer üretilen yanıtın tavanıdır. Gönderilen belge ve sohbet geçmişi
+          ayrıca modelin bağlam kapasitesine sığmalıdır.
         </p>
       </details>
       <div className="engineering-actions">

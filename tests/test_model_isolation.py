@@ -23,10 +23,13 @@ class ModelIsolationTests(unittest.TestCase):
                 try:
                     handler.send_response(self.http_status);handler.send_header('Content-Length',str(len(data)))
                     handler.send_header('X-Request-ID','local-request-42');handler.send_header('Retry-After','0')
-                    handler.end_headers();handler.wfile.write(data)
+                    handler.end_headers()
+                    time.sleep(self.body_delay)
+                    handler.wfile.write(data)
                 except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
             def log_message(self,*args): pass
         self.delay=0
+        self.body_delay=0
         self.content='{"findings":[]}'
         self.payload=None
         self.http_status=200
@@ -79,6 +82,42 @@ class ModelIsolationTests(unittest.TestCase):
         self.assertEqual(caught.exception.code,'TIME_BUDGET');self.assertLess(time.monotonic()-start,2)
         self.assertEqual(client.calls[-1]['input_chars'],2)
         self.assertIsNone(client.calls[-1].get('usage'))
+
+    def test_deadline_preserves_http_status_and_request_id_when_body_stalls(self):
+        self.body_delay = 4
+        client = LLMClient(self.url, isolate=True, timeout=10, deadline=time.monotonic()+1.5,
+                           response_kind='chat_text', max_tokens=65536)
+        with self.assertRaises(LLMError) as caught:
+            client.extract_json('system', 'complete document')
+        self.assertEqual(caught.exception.code, 'TIME_BUDGET')
+        self.assertFalse(self.received['stream'])
+        self.assertEqual(self.received['max_tokens'], 65536)
+        call = client.calls[-1]
+        self.assertEqual(call['http_status'], 200)
+        self.assertEqual(call['request_id'], 'local-request-42')
+        self.assertEqual(call['failure_stage'], 'reading_response')
+        self.assertLess(call['header_seconds'], call['seconds'])
+        self.assertNotIn('http_seconds', call)
+        self.assertIsNone(call['usage'])
+
+    def test_socket_timeout_while_reading_body_is_not_reported_as_network_error(self):
+        self.body_delay = 2
+        client = LLMClient(self.url, timeout=.6)
+        with self.assertRaises(LLMError) as caught:
+            client.extract_json('system', 'user')
+        self.assertEqual(caught.exception.code, 'TIMEOUT')
+        self.assertEqual(client.calls[-1]['failure_stage'], 'reading_response')
+        self.assertEqual(len(client.calls), 1)
+
+    def test_gateway_timeout_is_distinct_from_the_application_deadline(self):
+        self.http_status = 504
+        client = LLMClient(self.url, isolate=True, timeout=5, deadline=time.monotonic()+5)
+        with self.assertRaises(LLMError) as caught:
+            client.extract_json('system', 'user')
+        self.assertEqual(caught.exception.code, 'GATEWAY_TIMEOUT')
+        self.assertEqual(len(client.calls), 1)
+        self.assertEqual(client.calls[-1]['http_status'], 504)
+        self.assertEqual(client.calls[-1]['failure_stage'], 'response_received')
 
     def test_error_telemetry_and_usage_survive_worker_boundary(self):
         self.http_status=503

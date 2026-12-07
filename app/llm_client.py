@@ -11,6 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 import requests
+from urllib3.exceptions import ReadTimeoutError
 from .assistant_response import AssistantFormatError, chat_answer, parse_assistant_content
 from .transport_diagnostics import safe_calls, safe_usage, redact_text, progress_snapshot
 
@@ -89,15 +90,21 @@ class LLMClient:
                     **self._input_metrics(system_prompt,user_prompt)}
             self.calls.append(record); start=time.monotonic()
             self._notify()
+            response = None
             try:
-                response=self.session.post(self.chat_url,headers=headers,json=payload,timeout=self.timeout,verify=self.verify)
-                record.update(http_status=response.status_code, http_seconds=round(time.monotonic()-start,3), phase='response_received')
+                # Read HTTP headers separately; the provider still receives stream=false.
+                response=self.session.post(self.chat_url,headers=headers,json=payload,timeout=self.timeout,
+                                           verify=self.verify,stream=True)
+                record.update(http_status=response.status_code, header_seconds=round(time.monotonic()-start,3),
+                              phase='reading_response')
                 for header in ('x-request-id','request-id','x-correlation-id','traceparent'):
                     value=response.headers.get(header)
                     if isinstance(value,str) and value:
                         record['request_id']=redact_text(value,secrets,200);break
+                self._notify()
                 try: data=response.json()
                 except ValueError: data=None
+                record.update(http_seconds=round(time.monotonic()-start,3), phase='response_received')
                 # Error responses may carry usage, model and provider codes too.
                 if isinstance(data,dict):
                     record['usage']=safe_usage(data.get('usage'))
@@ -176,10 +183,14 @@ class LLMClient:
                 record['error_code']='TIMEOUT'; raise LLMError('TIMEOUT','Request timed out. No automatic retry to avoid duplicate inference.') from exc
             except requests.exceptions.RequestException as exc:
                 record.update(exception_type=type(exc).__name__,transport_message=redact_text(str(exc),secrets))
+                if isinstance(exc, requests.exceptions.ConnectionError) and exc.args and isinstance(exc.args[0], ReadTimeoutError):
+                    record['error_code']='TIMEOUT'; raise LLMError('TIMEOUT','Response body timed out.') from exc
                 record['error_code']='NETWORK'; raise LLMError('NETWORK','Network request failed.') from exc
             except LLMError as exc:
                 record['error_code']=exc.code; raise
             finally:
+                if response is not None:
+                    response.close()
                 record['seconds']=round(time.monotonic()-start,3)
                 if record.get('error_code') and record['phase']!='retry_wait':
                     record['failure_stage']=record['phase'];record['phase']='failed'
