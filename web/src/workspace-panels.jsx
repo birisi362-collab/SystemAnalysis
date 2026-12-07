@@ -584,7 +584,7 @@ export function Suggestions({ project, activeId, onTopic, onNewFinding }) {
                     onClick={() => onTopic(t.id)}
                   >
                     <span>
-                      <strong>{p.question}</strong>
+                      <strong>{readableText(p.question, project)}</strong>
                       <small>
                         {t.status === "reopened"
                           ? "Bilgi değişti · yeniden incele"
@@ -676,8 +676,8 @@ export function TopicPanel({
           </button>
         </div>
       </div>
-      <h2>{presentation.question}</h2>
-      <p>{presentation.reason}</p>
+      <h2>{readableText(presentation.question, project)}</h2>
+      <p>{readableText(presentation.reason, project)}</p>
       <details className="model-note">
         <summary>Neden önerildi?</summary>
         <p>{readableText(finding.description, project)}</p>

@@ -3,6 +3,7 @@ import { ChevronRight, Search, CheckCheck } from "lucide-react";
 import { TopicDialog } from "./topic-dialog.jsx";
 import { topicPresentation, topicState } from "./topic-presentation.js";
 import "./review.css";
+import { readableText } from "./review-labels.js";
 
 export function TopicWorkbench({
   project,
@@ -112,11 +113,11 @@ export function TopicWorkbench({
             className={`review-row ${topic.status}`}
             key={topic.id}
             onClick={() => setSelected(topic.id)}
-            aria-label={`${question} — konuyu aç`}
+            aria-label={`${readableText(question, project)} — konuyu aç`}
           >
             <span className="review-row-copy">
-              <strong>{question}</strong>
-              <span>{reason}</span>
+              <strong>{readableText(question, project)}</strong>
+              <span>{readableText(reason, project)}</span>
               <small>{topic.context_label}</small>
             </span>
             <span
@@ -147,8 +148,8 @@ export function TopicWorkbench({
         {project.issues.map((i) => (
           <button key={i.key} className="check-row" onClick={() => onIssue(i)}>
             <span>
-              <strong>{i.title}</strong>
-              <small>{i.explanation}</small>
+              <strong>{readableText(i.title, project)}</strong>
+              <small>{readableText(i.explanation, project)}</small>
               <code>{i.code}</code>
             </span>
             <ChevronRight size={15} />

@@ -245,7 +245,7 @@ function TopicDecision({ project, topic, finding, commit, busy, onClose }) {
                   .filter((t) => t.finding_id && t.id !== topic.id)
                   .map((t) => (
                     <option value={t.id} key={t.id}>
-                      {t.title}
+                      {readableText(t.title, project)}
                     </option>
                   ))}
               </select>
@@ -350,7 +350,7 @@ export function TopicDialog({
   const edit = (type, object, kind) => setModal({ type, object, kind });
   return (
     <Modal
-      title={presentation.question}
+      title={readableText(presentation.question, project)}
       subtitle={topicState(topic)}
       onClose={onClose}
       wide
@@ -360,7 +360,7 @@ export function TopicDialog({
           <h3>
             <span>1</span> Neyi netleştirmeliyim?
           </h3>
-          <p className="topic-purpose">{presentation.reason}</p>
+          <p className="topic-purpose">{readableText(presentation.reason, project)}</p>
           {finding && (
             <details className="model-note">
               <summary>Bu konu neden önerildi?</summary>

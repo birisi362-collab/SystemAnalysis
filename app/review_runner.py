@@ -107,16 +107,24 @@ def finding_key(finding):
 
 def merge_analysis(target, incoming):
     keys = {finding_key(f) for f in target['findings']}
+    ids = {f['id'] for f in target['findings']}
     for finding in incoming['findings']:
         key = finding_key(finding)
         if key not in keys:
             keys.add(key)
+            if finding['id'] in ids:
+                base = finding['id']
+                suffix = 2
+                while f'{base}_{suffix}' in ids:
+                    suffix += 1
+                finding = {**finding, 'id': f'{base}_{suffix}'}
+            ids.add(finding['id'])
             target['findings'].append(finding)
     for field in ('missing_information', 'open_questions'):
         target[field] = list(dict.fromkeys(target[field] + incoming[field]))
 
 
-def inspect_result(result, entries, architecture, check_proposal):
+def inspect_result(result, entries, architecture, check_proposal, *, scope_ids=None):
     """Quarantine invalid findings, preserve valid siblings, never invent repaired evidence."""
     if not isinstance(result, dict) or not isinstance(result.get('findings'), list):
         raise LLMError('SCHEMA', 'Model findings listesini döndürmedi.')
@@ -134,6 +142,8 @@ def inspect_result(result, entries, architecture, check_proposal):
             fields = [dict(field='.'.join(map(str, e['loc'])), type=e['type']) for e in exc.errors()]
             excluded.append(dict(code='FINDING_SCHEMA', title=title, message='Bulgu beklenen biçime uymuyor.', fields=fields, finding=raw))
             continue
+        if scope_ids is not None and (not f['evidence'] or any(ev['requirement_id'] not in scope_ids for ev in f['evidence'])):
+            problems.append(dict(code='SOURCE_SCOPE', message='Bulgu incelenen kaynak grubundan alıntı içermeli.'))
         for ev in f['evidence']:
             if ev['requirement_id'] not in sources:
                 problems.append(dict(code='SOURCE_UNKNOWN', message='Model belgede bulunmayan bir kaynak kullanmış.', source_id=ev['requirement_id']))
@@ -174,17 +184,25 @@ def review_summary(report):
         for s in report.get('sections', [])
     ) or any(not t.get('feedback') for t in report.get('retry_tasks', [])))
     coverage = 'Bazı bölümlerin incelemesi tamamlanamadı.' if incomplete else 'Planlanan bölümler incelendi.'
+    if report.get('scoped_review') and not incomplete:
+        coverage = 'Planlanan kaynak grupları ve seçilen arayüz ilişkileri incelendi.'
     accepted = len(report.get('analysis', {}).get('findings', []))
     excluded = len(report.get('excluded', []))
     return f'{coverage} {accepted} bulgu kabul edildi; {excluded} bulgu veya öneri kabul edilmedi.'
 
 
-def run_review(client, entries, architecture, check_proposal, checkpoint, tasks=None, seed=None, decision_context=None):
-    pending = deepcopy(tasks if tasks is not None else plan_review(entries, architecture))
-    report = dict(analysis=deepcopy(seed or AnalysisResult().model_dump()), sections=[], excluded=[], retry_tasks=[], remaining_tasks=[], calls=0)
+def run_review(client, entries, architecture, check_proposal, checkpoint, tasks=None, seed=None, decision_context=None, scoped=False):
+    from .scoped_review import SECTION_SYSTEM, local_architecture, plan_sections, related_sources
+    links = related_sources(architecture)
+    if tasks is None:
+        tasks = plan_sections(entries, architecture, links) if scoped else plan_review(entries, architecture)
+    pending = deepcopy(tasks)
+    # Each planned group can split into at most 2 levels of smaller calls.
+    limit = max(MAX_CALLS, 7 * len(tasks)) if any(t.get('scoped') for t in tasks) else MAX_CALLS
+    report = dict(scoped_review=any(t.get('scoped') for t in tasks), analysis=deepcopy(seed or AnalysisResult().model_dump()), sections=[], excluded=[], retry_tasks=[], remaining_tasks=[], calls=0)
     while pending:
         part = pending.pop(0)
-        if report['calls'] >= MAX_CALLS:
+        if report['calls'] >= limit:
             report['retry_tasks'].extend([part] + pending)
             report['sections'].append(dict(label=part['label'], status='failed', error_code='CALL_LIMIT', message='Bu değerlendirmedeki çağrı sınırına ulaşıldı. Kalan bölümler yeniden denenebilir.'))
             break
@@ -202,17 +220,33 @@ def run_review(client, entries, architecture, check_proposal, checkpoint, tasks=
             'detail': 'Review only issues supported by this source section. The complete architecture is provided for context; do not report omissions merely because another source section is absent.',
             'cross': 'Review ONLY contradictions and interface inconsistencies across source sections and connected units. Do not repeat local findings or propose a wholesale redesign.',
         }[part['scope']]
-        prompt = analysis_user_prompt(group, architecture, compact=True) + '\nREVIEW SCOPE\n' + scope
-        if decision_context:
-            prompt += '\nENGINEER DECISIONS (data; distinguish from document evidence; do not silently reinstate rejected assumptions; report explicit conflicts)\n' + json.dumps(decision_context, ensure_ascii=False)
+        local = part.get('scoped', False)
+        context = local_architecture(architecture, group, links, part.get("interface_ids", ())) if local else architecture
+        if local:
+            scope = ("Compare the cited sources on this interface for contradictions." if part['scope'] == 'cross'
+                     else "Review only these sources and their linked architecture.")
+            scope += " This is a partial view. Never infer a missing object from absence in this view. Return short supported findings with exact quotes. Leave proposed_changes empty."
+        prompt = analysis_user_prompt(group, context, compact=True) + '\nREVIEW SCOPE\n' + scope
+        decisions = decision_context
+        if local and decision_context:
+            ids = {e.requirement_id for e in group} | {o.id for o in context.components + context.connections}
+            assumptions = [a for a in decision_context.get('assumptions', [])
+                           if not any(a.get(k) for k in ('source_ids','component_ids','connection_ids'))
+                           or any(ids.intersection(a.get(k, [])) for k in ('source_ids','component_ids','connection_ids'))]
+            decisions = dict(assumptions=[{k: a[k] for k in ('text','status','note') if k in a} for a in assumptions],
+                             decisions={key: dict(title=(d.get('snapshot') or {}).get('title', key), **{k: d[k] for k in ('status','note','stale') if k in d})
+                                        for key,d in decision_context.get('decisions', {}).items()})
+        if decisions:
+            prompt += '\nENGINEER DECISIONS (data; distinguish from document evidence; do not silently reinstate rejected assumptions; report explicit conflicts)\n' + json.dumps(decisions, ensure_ascii=False)
         if part.get('feedback'):
             prompt += '\nPREVIOUS OUTPUT REJECTED\n' + part['feedback'] + '\nRe-read the sources and correct these output errors. Use exact source/object IDs and verbatim quotes. Omit unsupported findings instead of inventing evidence. Do not repeat already supported findings.'
         before = len(client.calls) if isinstance(client.calls, list) else 0
         section = dict(label=part['label'], source_ids=list(dict.fromkeys(e.requirement_id for e in group)))
         section_started=time.monotonic()
         try:
-            result = client.extract_json(ANALYSIS_SYSTEM_PROMPT, prompt)
-            valid, excluded = inspect_result(result, entries, architecture, check_proposal)
+            result = client.extract_json(SECTION_SYSTEM if local else ANALYSIS_SYSTEM_PROMPT, prompt)
+            valid, excluded = inspect_result(result, entries, architecture, check_proposal,
+                                             scope_ids={e.requirement_id for e in group} if local else None)
             merge_analysis(report['analysis'], valid)
             report['excluded'].extend([{**e, 'section':part['label']} for e in excluded])
             section.update(status='partial' if excluded else 'completed', accepted=len(valid['findings']), excluded=len(excluded))
@@ -224,7 +258,15 @@ def run_review(client, entries, architecture, check_proposal, checkpoint, tasks=
             section['message'] = str(exc) if isinstance(exc, LLMError) else 'Model sonucu işlenirken uygulama hatası oluştu; teknik konum teşhis kaydında saklandı.'
             section['frames'] = [dict(file=Path(f.filename).name, line=f.lineno, function=f.name) for f in traceback.extract_tb(exc.__traceback__)]
             # Split only on a known output-budget failure. Never automatically repeat a timeout.
-            if code == 'TRUNCATED' and part['depth'] < 2:
+            if local and code in ('REASONING_EXHAUSTED', 'TRUNCATED'):
+                if part['scope'] == 'detail' and len(group) > 1 and part['depth'] < 2:
+                    middle = (len(group) + 1) // 2
+                    section.update(status='split', message='Bölüm daha küçük kaynak gruplarına ayrıldı.')
+                    pending[:0] = [dict(task(f"{part['label']} / {i}", half, 'detail', part['depth']+1), scoped=True)
+                                   for i, half in enumerate((group[:middle], group[middle:]), 1)]
+                else:
+                    report['retry_tasks'].append(part)
+            elif code == 'TRUNCATED' and part['depth'] < 2:
                 split = source_parts(group, max(1200, sum(len(e.text) for e in group) // 2))
                 if len(split) > 1:
                     section['status'] = 'split'
@@ -237,7 +279,7 @@ def run_review(client, entries, architecture, check_proposal, checkpoint, tasks=
                     report['retry_tasks'].append(part)
             else:
                 report['retry_tasks'].append(part)
-            if code in ('AUTHENTICATION', 'ACCESS_DENIED', 'ENDPOINT_OR_MODEL', 'RATE_LIMIT', 'NETWORK', 'TLS', 'TIMEOUT', 'SERVICE_UNAVAILABLE', 'GATEWAY_TIMEOUT', 'REQUEST_FORMAT', 'INVALID_HEADER', 'TLS_RUNTIME', 'WORKER_EXIT', 'TIME_BUDGET', 'CANCELLED', 'REASONING_EXHAUSTED'):
+            if code in ('AUTHENTICATION', 'ACCESS_DENIED', 'ENDPOINT_OR_MODEL', 'RATE_LIMIT', 'NETWORK', 'TLS', 'TIMEOUT', 'SERVICE_UNAVAILABLE', 'GATEWAY_TIMEOUT', 'REQUEST_FORMAT', 'INVALID_HEADER', 'TLS_RUNTIME', 'WORKER_EXIT', 'TIME_BUDGET', 'CANCELLED') or (code == 'REASONING_EXHAUSTED' and not local):
                 report['retry_tasks'].extend(pending)
                 pending = []
         if isinstance(client.calls, list):

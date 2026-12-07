@@ -72,3 +72,20 @@ py -3.12 -m venv .venv-workbench
 `py` yoksa kurulu Python 3.12'nin tam yolunu kullanın. `run_app.bat`, `run_workbench.py` ve `run_tests.bat` hazır olduğunda `.venv-workbench` ortamını seçer. Aynı veri klasörüyle uygulama zaten açıksa ikinci sunucu açılmaz; mevcut adres gösterilir. Kod güncellemesinin yüklenmesi için önce açık uygulama terminalini Ctrl+C ile kapatıp tekrar çalıştırın.
 
 `Failed to fetch` tek başına her zaman SSL sorunu anlamına gelmez: servis kapanması, ağ veya tarayıcı bağlantı hatası da üretebilir. Yeni arayüz bu bağlantı hatasını modelin token, kota ve süre hatalarından ayırır.
+
+### İç ağda bölümlü değerlendirme
+
+`internal_example` profilinde bölümlü çalışma açıktır. Özel bir profil için profil JSON’unda
+`"scoped_review": true` kullanabilirsiniz. Alan belirtilmemişse adında DeepSeek geçen modeller bölümlü çalışır.
+Düşünme seviyesini sunucunun desteklediği profil ayarı belirler.
+
+Belge açılırken en fazla on kaynak içeren gruplardan mimari çıkarılır. Değerlendirme her gruba
+ilgili şema öğelerini gönderir. Ortak arayüzler için ayrıca seçilmiş gruplar karşılaştırılır.
+Kapsam bütün olası gereksinim çiftlerini içermez. Çıktı sınırına takılan yerel değerlendirme grubu
+en fazla iki düzey küçültülür. Tamamlanamayan işler değerlendirme ayrıntılarından yeniden denenebilir.
+Süre ayarı tüm işin toplam bütçesidir.
+
+DeepSeek demosu için Model Ayarları’nda `YOUR-INTERNAL-DEEPSEEK-MODEL-ID` profilini seçip kurum içi
+model adını ve servis adresini girin. `profiles/internal_deepseek.json` düşünme seviyesini `low`,
+çağrı başına çıktı sınırını 8192, işin toplam süresini 1800 saniye olarak ayarlar. Profilde
+`thinking_token_budget` kullanılmaz. Sohbet akışı açıktır.

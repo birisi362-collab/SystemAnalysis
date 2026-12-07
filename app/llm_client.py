@@ -37,6 +37,7 @@ class LLMClient:
         self.isolate=isolate; self.cancel_event=cancel_event; self.deadline=deadline
         self.response_kind=response_kind
         self.stream_chat=stream_chat and response_kind == 'chat_text'
+        self.scoped_review = kwargs.get("scoped_review", "deepseek" in self.model.lower())
         self.stream_include_usage=stream_include_usage
         self.thinking_options={key: value for key, value in (
             ('chat_template_kwargs', chat_template_kwargs), ('thinking_token_budget', thinking_token_budget),

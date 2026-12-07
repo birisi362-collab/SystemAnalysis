@@ -1209,15 +1209,13 @@ export function AssistantPanel({
             <article className="chat-turn" key={t.id}>
               <div className="chat-question">
                 <small>{t.actor}</small>
-                <p className="preserve-text">{t.message}</p>
+                <p className="preserve-text">{readableText(t.message, project)}</p>
               </div>
               {t.result ? (
                 <div className="chat-answer">
                   <small>Proje asistanı</small>
                   <p className="preserve-text">
-                    {readableText(t.result.answer, project, {
-                      assumptionsOnly: true,
-                    })}
+                    {readableText(t.result.answer, project)}
                   </p>
                   {t.result.response_notice && (
                     <p className="notice amber">{t.result.response_notice}</p>
@@ -1232,7 +1230,7 @@ export function AssistantPanel({
                         {c.document === "original"
                           ? project.original.source_catalog.find(
                               (source) => source.requirement_id === c.source_id,
-                            )?.original_id || c.source_id
+                            )?.original_id || sourceName(project, c.source_id, true)
                           : sourceName(project, c.source_id)}
                       </b>
                       <p>{c.quote}</p>

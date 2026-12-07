@@ -46,11 +46,19 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
         user=extraction_user_prompt(entries)
         if max_input_chars is not None and len(user)>max_input_chars: raise LLMError('INPUT_BUDGET','Document exceeds the configured character budget. The source was not truncated.')
         note(f'{len(entries)} kaynak kaydı. Mimari çıkarılıyor...')
-        arch=ArchitectureModel.model_validate(call(EXTRACTION_SYSTEM_PROMPT,user))
+        incomplete_groups = []
+        if getattr(llm, "scoped_review", False) is True:
+            from .scoped_extraction import extract_groups
+            metadata['incomplete_extraction_groups'] = incomplete_groups
+            arch = extract_groups(entries, call, note, incomplete_groups)
+        else:
+            arch = ArchitectureModel.model_validate(call(EXTRACTION_SYSTEM_PROMPT,user))
         analysis=AnalysisResult();review_status='skipped'
         # Preserve pass 1 even if pass 2 fails.
         (out/'architecture_pass1.json').write_text(arch.model_dump_json(indent=2),encoding='utf-8')
-        if two_pass:
+        if incomplete_groups:
+            review_status = "partial"
+        elif two_pass:
             note('Mimari kaynak metne karşı inceleniyor...')
             try:
                 class RecordedReviewClient:
@@ -60,7 +68,7 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
                 def checkpoint(report, message):
                     (out/'review_diagnostics.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                     note(message)
-                report=run_review(RecordedReviewClient(),entries,arch,lambda changes:check_proposed_changes(arch,entries,changes),checkpoint)
+                report=run_review(RecordedReviewClient(),entries,arch,lambda changes:check_proposed_changes(arch,entries,changes),checkpoint, scoped=getattr(llm, "scoped_review", False) is True)
                 checkpoint(report,'Model değerlendirmesinin kullanılabilir sonuçları korunuyor.')
                 analysis=AnalysisResult.model_validate(report['analysis'])
                 answered=any(s['status'] in ('completed','partial') for s in report['sections'])

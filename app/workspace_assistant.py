@@ -40,6 +40,7 @@ must not be silently reintroduced. Explain any conflict with current requirement
 
 CHAT_SYSTEM = PROJECT_RULES + """
 Answer in natural Turkish text. Cite relevant requirements by their exact IDs in the answer.
+Name connections by their endpoints and components by name. Cite document numbers when available. Keep generated object identifiers out of the prose.
 Use short paragraphs or a simple bullet list. Avoid repeating the project context.
 If quoting a source, use its exact wording and say whether it is original or current.
 For a request to make a change, explain the proposed change briefly and point to Değişiklik öner.

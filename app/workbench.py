@@ -410,12 +410,15 @@ def create_app(data_dir=None, dist_dir=None):
                 final = run(str(source), str(out), client, two_pass=body.two_pass, progress=progress)
                 project = store.import_run(out)
                 job.update(status='partial' if final.review_status in ('failed','partial') else 'completed', project_id=project['id'], message='İnceleme hazır.' if final.review_status not in ('failed','partial') else 'Mimari hazır; değerlendirme yanıtı tamamen işlenemedi. Ayrıntıları inceleyebilirsiniz.')
+                missing = final.run_metadata.get('incomplete_extraction_groups')
+                if missing:
+                    job['message'] = f'Kısmi mimari kaydedildi. {len(missing)} kaynak parçası çıkarılamadı. Eksik kaynaklar işlem kaydında listelenir.'
                 report_path=out/'review_diagnostics.json'
                 if report_path.exists():
                     report=json.loads(report_path.read_text(encoding='utf-8'))
                     job['message'] = 'Mimari hazır. ' + review_summary(report)
                     job.update(review_report=report, calls=report['calls'], accepted_findings=len(report['analysis']['findings']), excluded_findings=len(report['excluded']), added_findings=len(report['analysis']['findings']), can_retry_missing=bool(report['retry_tasks']), architecture_fingerprint=fingerprint(project['state']['architecture']), workspace_fingerprint=workspace_fingerprint(project['state']))
-                    failure=next((s for s in reversed(report['sections']) if s.get('error_code')),None)
+                    failure=next((s for s in reversed(report['sections']) if s.get('status') == 'failed' and s.get('error_code')),None)
                     if failure:
                         code, explanation=review_failure(LLMError(failure['error_code'],'Review incomplete'))
                         job.update(error_code=code,message='Mimari hazır. '+explanation)
@@ -518,7 +521,7 @@ def create_app(data_dir=None, dist_dir=None):
                 prior = previous.get('review_report') if previous else None
                 # No saved section means a crash happened before any result: use the current compact plan.
                 retry_tasks=prior['retry_tasks'] if prior and prior['sections'] else None
-                report = run_review(client, entries, architecture, check_proposal, checkpoint, tasks=retry_tasks, seed=prior['analysis'] if prior else None, decision_context=engineering_context(project['state']))
+                report = run_review(client, entries, architecture, check_proposal, checkpoint, tasks=retry_tasks, seed=prior['analysis'] if prior else None, decision_context=engineering_context(project['state']), scoped=client.scoped_review is True)
                 if prior:
                     report['sections'].extend(s for s in prior['sections'] if s.get('error_code') == 'CROSS_REVIEW_LIMIT')
                 checkpoint(report, 'Kullanılabilir bulgular kaydediliyor.')
