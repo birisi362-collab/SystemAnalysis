@@ -12,6 +12,7 @@ import {
 } from "lucide-react";
 import "./engineering.css";
 import { ReviewDiagnostics } from "./review-diagnostics.jsx";
+import { DesignReviewCards } from "./design-review.jsx";
 
 export const assumptionStates = {
   pending: "İnceleme bekliyor",
@@ -496,6 +497,19 @@ export function TidPanel({
             onClick={() => start(null)}
           >
             Madde ekle
+          </Button>
+          <Button
+            disabled={busy || original || !!edit || !selected}
+            onClick={() =>
+              onAssistant({
+                mode: "design_review",
+                selection: { source_id: selected },
+                message:
+                  "Seçili TİD maddesinde açık kalan kararları, doğrulama açısından doğurdukları soruları ve ilgili diğer maddeleri incele.",
+              })
+            }
+          >
+            Maddeyi incele
           </Button>
           <Button
             disabled={busy || !!edit}
@@ -1084,6 +1098,7 @@ export function AssistantPanel({
     if (request?.message) {
       setMode(request.mode || "chat");
       setMessage(request.message);
+      composer.current?.focus();
       onRequestHandled();
     }
   }, [request]);
@@ -1126,8 +1141,24 @@ export function AssistantPanel({
     onContextChange(turn.selection || null);
     composer.current?.focus();
   };
+  const followUp = (point, selection) => {
+    setMode("design_review");
+    setMessage(
+      `“${point.title}” konusunu ayrıntılandır. ${point.question}\nKarar verebilmek için hangi bilgiyi kimden istemeliyiz?`,
+    );
+    const source = point.citations[0];
+    onContextChange(
+      source
+        ? { source_id: source.source_id }
+        : selection || { open_topic: point.title },
+    );
+    composer.current?.focus();
+  };
   const contextLabel =
     context?.quote ||
+    context?.open_topic ||
+    (context?.topic_id &&
+      project.topics.find((topic) => topic.id === context.topic_id)?.title) ||
     (context?.assumption_id
       ? project.state.assumption_records.find(
           (r) => r.id === context.assumption_id,
@@ -1213,12 +1244,23 @@ export function AssistantPanel({
               </div>
               {t.result ? (
                 <div className="chat-answer">
-                  <small>Proje asistanı</small>
+                  <small>
+                    {t.mode === "design_review"
+                      ? "Tasarım incelemesi"
+                      : "Proje asistanı"}
+                  </small>
                   <p className="preserve-text">
                     {readableText(t.result.answer, project)}
                   </p>
                   {t.result.response_notice && (
                     <p className="notice amber">{t.result.response_notice}</p>
+                  )}
+                  {Array.isArray(t.result.review_points) && (
+                    <DesignReviewCards
+                      turn={t}
+                      project={project}
+                      onFollowUp={followUp}
+                    />
                   )}
                   {t.result.citations?.map((c, i) => (
                     <blockquote key={i}>
@@ -1322,11 +1364,13 @@ export function AssistantPanel({
               <span>
                 {mode === "tid"
                   ? "Çalışma TİD’i için öneri"
-                  : "Değişiklik önerisi"}
+                  : mode === "design_review"
+                    ? "Tasarım incelemesi"
+                    : "Değişiklik önerisi"}
               </span>
               <button
                 type="button"
-                aria-label="Öneri modundan çık"
+                aria-label="Sohbet moduna dön"
                 onClick={() => setMode("chat")}
               >
                 <X size={14} />
@@ -1366,7 +1410,9 @@ export function AssistantPanel({
             placeholder={
               mode === "chat"
                 ? "Proje hakkında bir soru sorun…"
-                : "İstediğiniz değişikliği yazın…"
+                : mode === "design_review"
+                  ? "İncelemek istediğiniz konuyu yazın…"
+                  : "İstediğiniz değişikliği yazın…"
             }
           />
           <div className="chat-send">
@@ -1398,7 +1444,11 @@ export function AssistantPanel({
                   className="primary"
                   disabled={running || busy || !message.trim()}
                 >
-                  {mode === "chat" ? "Gönder" : "Öneri iste"}
+                  {mode === "chat"
+                    ? "Gönder"
+                    : mode === "design_review"
+                      ? "İncelemeyi başlat"
+                      : "Öneri iste"}
                 </Button>
                 {mode === "chat" && (
                   <Button

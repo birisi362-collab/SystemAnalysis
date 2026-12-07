@@ -46,6 +46,7 @@ import {
   AssumptionsPanel,
   AssistantPanel,
 } from "./engineering-panels.jsx";
+import { DesignReviewPanel } from "./design-review.jsx";
 
 function Workspace({
   project,
@@ -878,6 +879,7 @@ export default function App() {
               ["schema", "Şema"],
               ["tid", "TİD"],
               ["assumptions", "Varsayımlar"],
+              ["design-review", "Tasarım İncelemesi"],
             ].map(([id, label]) => (
               <button
                 key={id}
@@ -951,6 +953,15 @@ export default function App() {
               {...{ project, busy, onCommands }}
               onAssistant={askAssistant}
             />
+          </div>
+          <div
+            className="main-tab-panel"
+            id="panel-design-review"
+            role="tabpanel"
+            aria-labelledby="tab-design-review"
+            hidden={mainTab !== "design-review"}
+          >
+            <DesignReviewPanel project={project} onAssistant={askAssistant} />
           </div>
           {bootstrap && (
             <AssistantPanel

@@ -293,7 +293,7 @@ def create_app(data_dir=None, dist_dir=None):
         project = store.get(pid)
         if project['version'] != body.version:
             raise ConflictError('Çalışma değişti. Güncel sürümü açıp sorunuzu yeniden gönderin.')
-        if body.mode not in ('chat', 'proposal', 'tid', 'assumption'):
+        if body.mode not in ('chat', 'proposal', 'tid', 'assumption', 'design_review'):
             raise ValueError('Geçersiz sohbet modu.')
         if body.profile not in {p['id'] for p in profiles()}:
             raise ValueError('Model profili bulunamadı.')
@@ -305,7 +305,8 @@ def create_app(data_dir=None, dist_dir=None):
         if body.pending_commands:
             state = store.apply_commands(project['state'], project['original'], body.pending_commands, body.actor, body.message)
             effective = {**project, 'state': state}
-        prompt = assistant_prompt(effective, body.message, body.mode, store.conversation(pid), body.selection, body.pending_commands)
+        history = [] if body.mode == 'design_review' else store.conversation(pid)
+        prompt = assistant_prompt(effective, body.message, body.mode, history, body.selection, body.pending_commands)
         cfg = load_settings(ROOT/f'profiles/{body.profile}.json')
         cfg.update(timeout=body.timeout, max_tokens=body.max_tokens)
         if body.stream_chat is not None:
@@ -331,7 +332,7 @@ def create_app(data_dir=None, dist_dir=None):
             try:
                 job.update(status='running', started_at=now()); store.save_job(job)
                 deadline = time.monotonic()+cfg['timeout']
-                kind = 'assistant' if proposal_mode(body.mode) else 'chat_text'
+                kind = 'chat_text' if body.mode == 'chat' else 'assistant'
                 client = LLMClient(**{**cfg, 'response_kind': kind, 'max_retries': 0}, isolate=True, cancel_event=controls[jid], deadline=deadline,
                                    on_progress=lambda calls: record_transport(job,calls))
                 result = run_assistant(client, prompt, effective, body.mode)

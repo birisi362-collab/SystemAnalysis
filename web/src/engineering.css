@@ -399,6 +399,54 @@
   font-size: 11px;
   color: #7b8d94;
 }
+.design-review-workspace {
+  height: 100%;
+  overflow: auto;
+}
+.design-review-agenda {
+  max-width: 980px;
+  margin: 0 auto;
+  padding: 20px 24px;
+}
+.design-review-agenda h2 {
+  margin: 0 0 16px;
+  color: #183c48;
+  font-size: 16px;
+}
+.design-review-agenda h3 {
+  margin: 5px 0 10px;
+  font-size: 15px;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.design-review-card {
+  margin-top: 12px;
+  padding: 12px;
+  border: 1px solid #dce6e9;
+  border-radius: 8px;
+  background: #fff;
+}
+.design-review-card h4 {
+  margin: 4px 0;
+  font-size: 14px;
+  overflow-wrap: anywhere;
+}
+.design-review-card dl {
+  margin: 10px 0;
+}
+.design-review-card dt {
+  margin-top: 8px;
+  font-weight: 600;
+  color: #30545c;
+}
+.design-review-card dd {
+  margin: 2px 0 0;
+  overflow-wrap: anywhere;
+}
+.design-review-card ul {
+  margin: 0;
+  padding-left: 18px;
+}
 .assumption-rationale {
   color: #637981;
 }

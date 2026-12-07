@@ -68,6 +68,7 @@ class EngineeringTests(unittest.TestCase):
             self.assertEqual(response.status_code,200,response.text)
             job=self.wait_job(response.json()['id'])
             prompt=client.return_value.extract_json.call_args.args[1]
+            client.return_value.extract_json.assert_called_once()
         return job, self.store.conversation(self.p['id'])[-1], prompt
 
     def decide_linked(self, linked=True):
@@ -492,6 +493,71 @@ class EngineeringTests(unittest.TestCase):
         self.assertEqual(turn['result']['commands'],[])
         self.assertEqual(turn['result']['answer'],'Tasarımı açıklıyorum.')
         self.assertEqual(self.store.get(self.p['id'])['version'],0)
+
+    def test_design_review_prioritizes_grounded_points_without_project_edits(self):
+        self.apply(self.preview([self.source('Bakım iş emri kapanınca stok birimine bildirim gönderilir. '
+                                            'Stok güncelleme onayı envanter yönergesinde tanımlanacaktır.')]))
+        source = self.p['state']['source_catalog'][0]
+        common = dict(title='Bakım kaydı', impact='Stok mutabakatı ve doğrulama etkilenir.',
+                      next_step='Güncel envanter yönergesini stok biriminden iste.')
+        quote = 'Stok güncelleme onayı envanter yönergesinde tanımlanacaktır.'
+        decision = 'Stok değişikliğini onaylayacak birim netleştirilmeli.'
+        principle = ('Benzer bir askerî bakım deposunda parça çıkış kaydı iş emrine bağlanır. '
+                     'Depo sorumlusu kaydı kontrol eder ve güncel stok bakiyesi oluşur.')
+        result = dict(answer='İki konu incelemeye açık.', review_points=[
+            dict(common, priority='normal', kind='coverage_gap', gap='Stok mutabakat sıklığı açık.',
+                 question='Mutabakat ne zaman yapılmalı?'),
+            dict(common, priority='high', kind='explicit_deferment', gap=decision, principle=principle,
+                 question='Stok değişikliğini kim onaylamalı?', citations=[
+                     dict(source_id=source['requirement_id'], document='current', quote=quote)]),
+        ])
+        before = self.store.get(self.p['id'])
+        job, turn, prompt = self.ask(result, mode='design_review', selection={'source_id': source['requirement_id']})
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertEqual(turn['result']['commands'], [])
+        self.assertNotIn('preview', turn['result'])
+        grounded, gap = turn['result']['review_points']
+        self.assertEqual(grounded['kind'], 'explicit_deferment')
+        self.assertEqual(grounded['citations'], result['review_points'][1]['citations'])
+        self.assertEqual(grounded['gap'], decision)
+        self.assertEqual(grounded['principle'], principle)
+        self.assertEqual(gap['kind'], 'coverage_gap')
+        self.assertEqual(gap['citations'], [])
+        data = json.loads(prompt.split('PROJECT DATA\n', 1)[1].split('\nUSER REQUEST\n', 1)[0])
+        self.assertEqual(data['current_tid'], before['state']['source_catalog'])
+        self.assertEqual(data['selected'], {'source_id': source['requirement_id']})
+        self.assertEqual(self.store.get(self.p['id']), before)
+
+    def test_design_review_rejects_original_or_external_text_as_current_evidence(self):
+        original = self.p['state']['source_catalog'][0]
+        self.apply(self.preview([self.source('Bakım bildirimi iş emri kapanınca gönderilir.')]))
+        principle = 'Bir bakım deposunda parça çıkışı bakım emrine bağlanır.'
+        point = dict(title='Bakım bildirimi', priority='normal', kind='coverage_gap',
+                     gap='Bildirim alıcısı açık.', impact='Bildirimin doğrulanması etkilenir.',
+                     question='Bildirimi kim alır?', next_step='Alıcı birimi tanımla.', principle=principle)
+        before = self.store.get(self.p['id'])
+        for document, quote, code in (('original', original['text'], 'DESIGN_REVIEW_FORMAT'),
+                                      ('current', original['text'], 'QUOTE_MISMATCH'),
+                                      ('current', principle, 'QUOTE_MISMATCH')):
+            with self.subTest(document=document, quote=quote):
+                citation = dict(source_id=original['requirement_id'], document=document, quote=quote)
+                result = dict(answer='İnceleme', review_points=[dict(point, citations=[citation])])
+                job, turn, _ = self.ask(result, mode='design_review')
+                self.assertEqual(job['status'], 'failed')
+                self.assertEqual(job['error_code'], code)
+                self.assertIsNone(turn['result'])
+        self.assertEqual(self.store.get(self.p['id']), before)
+
+    def test_design_review_rejects_unsourced_deferrals_and_executable_commands(self):
+        point = dict(title='Karar', priority='normal', kind='explicit_deferment', gap='Karar ertelendi.',
+                     impact='Doğrulama etkilenir.', question='Kim karar verecek?', next_step='Karar sahibini belirle.')
+        for result in (dict(answer='İnceleme', review_points=[point]),
+                       dict(answer='İnceleme', review_points=[], commands=[self.source()])):
+            with self.subTest(result=result):
+                job, turn, _ = self.ask(result, mode='design_review')
+                self.assertEqual(job['error_code'], 'DESIGN_REVIEW_FORMAT')
+                self.assertIsNone(turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['version'], 0)
 
     def test_assistant_format_failure_is_specific_and_preserves_state(self):
         with patch('app.workbench.LLMClient') as client:
