@@ -104,7 +104,7 @@ kanıtı olarak kullanamayız; prompt değişikliğini canlı koşuyla ölçmeli
 
 ## V6 sınırları
 
-- Karakter bütçesi varsayılan 60000; bu bir token sayacı değildir. Aşılırsa metin kesilmez, durulur.
+- İlk mimari çıkarımı kaynak kataloğunun tamamını gönderir. Modelin girdi kapasitesi seçilen modele ve servis yapılandırmasına bağlıdır.
 - Otomatik bölümleme/bölümler arası mimari birleştirme bu sürümde yoktur.
 - OCR yoktur; metinsiz PDF sayfası varsa sessizce atlanmaz, analiz durur.
 - Gereksinim ayırma sezgiseldir; kaynak sekmesini kontrol et. DOCX'te tablo/paragraf sırası korunur;

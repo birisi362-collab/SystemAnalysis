@@ -74,6 +74,19 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
       className="drawer-body"
       onSubmit={(e) => {
         e.preventDefault();
+        for (const [key, label] of [
+          ["timeout", "Süre sınırı"],
+          ["max_tokens", "Çıktı token sınırı"],
+        ]) {
+          if (!Number.isSafeInteger(draft[key]) || draft[key] < 1) {
+            const field = e.currentTarget.elements.namedItem(key);
+            field.setCustomValidity(
+              `${label} için pozitif, tam bir sayı girin.`,
+            );
+            field.reportValidity();
+            return;
+          }
+        }
         const { profile: unused, ...values } = draft;
         modelSettings.save(profile, values);
         onClose();
@@ -128,34 +141,44 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
         <summary>Gelişmiş model ayarları</summary>
         <Field label="Süre sınırı (saniye)">
           <input
+            key={`${profile}-timeout`}
             required
             type="number"
-            min="10"
-            max="1800"
+            name="timeout"
+            min="1"
+            step="1"
             value={draft.timeout}
-            onChange={(e) =>
+            onChange={(e) => {
+              e.target.setCustomValidity("");
               set(
                 "timeout",
-                e.target.value === "" ? "" : Number(e.target.value),
-              )
-            }
+                e.target.value === "" ? "" : e.target.valueAsNumber,
+              );
+            }}
           />
         </Field>
         <Field label="Çıktı token sınırı">
           <input
+            key={`${profile}-tokens`}
             required
             type="number"
-            min="512"
-            max="65536"
+            name="max_tokens"
+            min="1"
+            step="1"
             value={draft.max_tokens}
-            onChange={(e) =>
+            onChange={(e) => {
+              e.target.setCustomValidity("");
               set(
                 "max_tokens",
-                e.target.value === "" ? "" : Number(e.target.value),
-              )
-            }
+                e.target.value === "" ? "" : e.target.valueAsNumber,
+              );
+            }}
           />
         </Field>
+        <p className="micro">
+          Modelin bağlam ve çıktı kapasitesi ile ağ geçidinin zaman aşımı ayrıca
+          geçerlidir.
+        </p>
       </details>
       <div className="engineering-actions">
         <Button type="submit" className="primary">

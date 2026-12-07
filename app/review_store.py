@@ -599,6 +599,10 @@ class ReviewStore:
                 raise ValueError('Bu işlem değişiklik paketinde desteklenmiyor.')
             if set(command) - {'action', 'id', 'value', 'reason'}:
                 raise ValueError('Değişiklikte beklenmeyen alan var.')
+            if not isinstance(command.get('value', {}), dict):
+                raise ValueError('Değişiklik içeriği bir JSON nesnesi olmalı.')
+            if not all(isinstance(command.get(field, ''), str) for field in ('id', 'reason')):
+                raise ValueError('Değişiklik kimliği ve gerekçesi metin olmalı.')
             state = self.apply(state, original, {**command, 'actor':actor, 'reason':command.get('reason') or reason})
         # An explicit decision in this package is based on the final previewed design.
         decided = {c.get('value', {}).get('id') for c in commands if c['action']=='upsert_assumption'}

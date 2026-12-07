@@ -15,7 +15,7 @@ from .review_runner import run_review, check_proposed_changes
 
 PROMPT_VERSION='v7.1'
 
-def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=60000):
+def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=None):
     out=Path(output_dir);out.mkdir(parents=True,exist_ok=True)
     if any(out.iterdir()): raise ValueError('Output directory must be empty. Use a new run directory to avoid mixing results.')
     start=time.monotonic();exchanges=[]
@@ -44,7 +44,7 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=60
         (out/'source_catalog.json').write_text(json.dumps(catalog,ensure_ascii=False,indent=2),encoding='utf-8')
         metadata['catalog_sha256']=hashlib.sha256(json.dumps(catalog,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
         user=extraction_user_prompt(entries)
-        if len(user)>max_input_chars: raise LLMError('INPUT_BUDGET','Document exceeds the configured character budget. Split by coherent sections; V6 does not silently truncate input.')
+        if max_input_chars is not None and len(user)>max_input_chars: raise LLMError('INPUT_BUDGET','Document exceeds the configured character budget. The source was not truncated.')
         note(f'{len(entries)} kaynak kaydı. Mimari çıkarılıyor...')
         arch=ArchitectureModel.model_validate(call(EXTRACTION_SYSTEM_PROMPT,user))
         analysis=AnalysisResult();review_status='skipped'

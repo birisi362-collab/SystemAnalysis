@@ -67,20 +67,20 @@ TİD maddesi değiştiğinde o maddeye bağlı eski alıntılar korunur ve yenid
 
 Eski analizleri veya çalışma ZIP paketlerini **Belge aç** üzerinden modelden yeniden çıktı beklemeden kullanabilirsiniz. Eski yerel kararların dayanakları aktif revizyon geçmişinden okunur; dayanağı bulunamayan eski paketlerde kararın yeniden doğrulanması istenir.
 
-Model işlemleri iptal edilebilir; aynı anda bir model işi çalışır. Sohbet bağlamı en fazla 120.000 karakterdir; sınır aşılırsa açıklama gösterilir. Son sekiz sohbet turu model bağlamına alınır; bütün sohbet geçmişi yerel kayıtta ve çalışma ZIP paketinde korunur. Taşınan eski öneriler tarihçe olarak gösterilir; uygulanmak için güncel projede yeniden istenmelidir.
+Model işlemleri iptal edilebilir; aynı anda bir model işi çalışır. Sohbet modeline çalışma TİD’inin tamamı gönderilir. Orijinal sürümde değişmeden kalan maddeler kimlikle, farklı maddeler özgün metinleriyle temsil edilir. Son sekiz tamamlanmış sohbet turu model bağlamına alınır; bütün sohbet geçmişi yerel kayıtta ve çalışma ZIP paketinde korunur. Taşınan eski öneriler tarihçe olarak gösterilir; uygulanmak için güncel projede yeniden istenmelidir.
 
 Sohbet, düz metin yanıtları da gösterebilir; bu yanıtlarda uygulanabilir değişiklik paketi olmadığı ayrıca belirtilir. Tek ve tam bir JSON yanıtının etrafındaki kod bloğu/açıklama kabul edilir; eksik JSON veya yanlış sohbet alanları için aynı modelle en fazla bir biçim düzeltme çağrısı yapılır. İki çağrı aynı toplam süre ve iptal kontrolünü paylaşır. Bozuk değişiklik komutları tahmin edilerek onarılmaz; alıntı denetimi ve mühendis önizlemesi korunur. Sohbet biçim hataları değerlendirme biçim hatalarından ayrı açıklanır; teşhis kaydı yalnızca başarısız biçim denemelerinin alan adlarını ve hata türlerini içerir.
 
 ## Değerlendirme süresi ve hata durumları
 
-**Bağlantı ve gelişmiş seçenekler** içinde iki ayrı sınır bulunur:
+**Model Ayarları → Gelişmiş model ayarları** altında süre ve çıktı token sınırı pozitif tam sayı olarak girilir. Uygulama 1.800 saniye ve 65.536 token tavanlarını uygulamaz. Model ve ağ geçidi kendi sınırlarını uygulayabilir.
 
 | Ayar | Anlamı |
 | --- | --- |
-| Çıktı token sınırı | Her model çağrısının çıktı bütçesi. Arayüz başlangıcı 32.768'dir; seçilen sağlayıcının sınırları geçerlidir. |
-| Toplam süre sınırı | İşlemdeki bütün model çağrılarını ve sınırlı yeniden denemeleri kapsar. Arayüz başlangıcı 600 saniyedir. Yeni belgede mimari çıkarımı ve ikinci inceleme bu bütçeyi paylaşır. |
+| Çıktı token sınırı | Her model çağrısının çıktı bütçesi. Başlangıç değeri model profilinden gelir. |
+| Toplam süre sınırı | İşlemdeki bütün model çağrılarını ve sınırlı yeniden denemeleri kapsar. Başlangıç değeri model profilinden gelir. Yeni belgede mimari çıkarımı ve ikinci inceleme bu bütçeyi paylaşır. |
 
-Küçük tasarımlar tek çağrıda, büyük değerlendirmeler bölüm bölüm incelenir. Büyük belgelerde bölümler arası ilişkiler ayrıca değerlendirilir. Çıktı kesildiğinde bölüm küçültülebilir; her değerlendirmede en fazla 8 bölüm çağrısı yapılır. Tamamlanamayan işler saklanır. İlk mimari çıkarımının belge boyutu sınırı ayrı uygulanır.
+Küçük tasarımlar tek çağrıda, büyük değerlendirmeler bölüm bölüm incelenir. Büyük belgelerde bölümler arası ilişkiler ayrıca değerlendirilir. Çıktı kesildiğinde bölüm küçültülebilir; her değerlendirmede en fazla 8 bölüm çağrısı yapılır. Tamamlanamayan işler saklanır. İlk mimari çıkarımı kaynak kataloğunun tamamını tek çağrıda gönderir. Belgenin tamamının bu aşamada sığması modelin bağlam kapasitesine bağlıdır. HTTP 504 durumunda aynı istek otomatik tekrarlanmaz.
 
 - **İlerleme alanı:** geçen süreyi, bölüm durumunu ve toplam süre sınırını gösterir.
 - **Değerlendirmeyi durdur:** devam eden yerel isteği keser; tamamlanan bölüm sonuçları korunur. Sağlayıcı tarafındaki üretimin veya ücretlendirmenin durduğu garanti edilmez.

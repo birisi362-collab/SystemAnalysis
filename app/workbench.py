@@ -66,14 +66,18 @@ class Command(BaseModel):
     value: dict = Field(default_factory=dict)
 
 
+# JSON round trips through JavaScript must preserve the configured integers.
+MAX_SAFE_INTEGER = 2**53 - 1
+
+
 class AnalysisBody(BaseModel):
     model_config = ConfigDict(extra='forbid')
     input_path: str = ''
     profile: str = 'openrouter_nemotron'
     demo: bool = False
     two_pass: bool = True
-    timeout: int = Field(default=600, ge=10, le=1800)
-    max_tokens: int = Field(default=8192, ge=512, le=65536)
+    timeout: int = Field(default=600, ge=1, le=MAX_SAFE_INTEGER)
+    max_tokens: int = Field(default=8192, ge=1, le=MAX_SAFE_INTEGER)
     base_url: str | None = None
     model: str | None = None
     api_key: str | None = None
@@ -102,6 +106,7 @@ def review_failure(exc):
     messages = {
         'PROVIDER_ERROR':'Model sağlayıcısı inceleme çağrısında hata döndürdü. Bir süre sonra yeniden deneyin veya farklı model profili seçin.',
         'RATE_LIMIT':'Model hizmetinin kota veya istek sınırına ulaşıldı. Bir süre bekleyin ya da hesabınızdaki kotayı kontrol edin.',
+        'GATEWAY_TIMEOUT':'Model ağ geçidi HTTP 504 döndürdü. Sunucu veya ağ geçidinin kendi süre sınırını ve istek kimliğini ayrıntılardan kontrol edin.',
         'SERVICE_UNAVAILABLE':'Model hizmeti veya ağ geçidi isteği tamamlayamadı. Ayrıntılarda HTTP durumunu ve sağlayıcının hata açıklamasını inceleyin.',
         'AUTHENTICATION':'API anahtarı kabul edilmedi. Seçtiğiniz sağlayıcının geçerli anahtarını girin.',
         'ACCESS_DENIED':'Hesabınızın seçilen modele erişimi yok. Model erişimini kontrol edin veya başka profil seçin.',
@@ -122,7 +127,6 @@ def review_failure(exc):
         'OBJECT_UNKNOWN':'Model şemada bulunmayan bir öğeye başvurdu. Kullanılamayan sonuç teşhis kaydında saklandı.',
         'CALL_LIMIT':'Kalan bölümler çağrı sınırı nedeniyle incelenmedi. Eksik bölümleri yeniden deneyebilirsiniz.',
         'EMPTY_CONTENT':'Model kullanılabilir bir sonuç döndürmedi. Yeniden deneyin veya başka profil seçin.',
-        'INPUT_BUDGET':'Proje sohbet bağlamı sınırını aşıyor. Bu sürüm en fazla 120.000 karakterlik proje bağlamını birlikte inceleyebilir.',
         'SCHEMA':'Model yanıtı beklenen inceleme biçimine uymuyor. Yeniden deneyin veya farklı profil seçin.',
         'ValidationError':'Model yanıtı beklenen inceleme biçimine uymuyor. Yeniden deneyin veya farklı profil seçin.',
         'UnicodeEncodeError':'İstek ayarlarında kodlanamayan bir karakter var. API anahtarını, model adını ve servis adresini yeniden kontrol edin.',
@@ -278,10 +282,7 @@ def create_app(data_dir=None, dist_dir=None):
         effective = deepcopy(project)
         if body.pending_commands:
             effective['state'] = store.apply_commands(project['state'], project['original'], body.pending_commands, body.actor, body.message)
-        try:
-            prompt = assistant_prompt(effective, body.message, body.mode, store.conversation(pid), body.selection, body.pending_commands)
-        except LLMError as exc:
-            raise ValueError(str(exc)) from exc
+        prompt = assistant_prompt(effective, body.message, body.mode, store.conversation(pid), body.selection, body.pending_commands)
         cfg = load_settings(ROOT/f'profiles/{body.profile}.json')
         cfg.update(timeout=body.timeout, max_tokens=body.max_tokens)
         for key in ('base_url','model','api_key'):
@@ -315,7 +316,7 @@ def create_app(data_dir=None, dist_dir=None):
                 if commands:
                     try:
                         pending_ids = {c['value']['id'] for c in body.pending_commands}
-                        if any(c.get('action')=='upsert_assumption' and c.get('value', {}).get('id') in pending_ids for c in result['commands'][len(body.pending_commands):]):
+                        if any(c.get('action')=='upsert_assumption' and isinstance(c.get('value'), dict) and c['value'].get('id') in pending_ids for c in result['commands'][len(body.pending_commands):]):
                             raise ValueError('Model bekleyen mühendis kararını yeniden yazamaz. Kararınızı koruyarak yeni öneri isteyin.')
                         result['preview'] = store.preview(pid, body.version, commands, body.actor, body.message)
                     except (ValueError, KeyError) as exc:

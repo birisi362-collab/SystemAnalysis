@@ -14,7 +14,7 @@ class RequirementEntry:
     def formatted(self) -> str:
         return f'[{self.requirement_id}] [{", ".join(self.locations)}] {self.text}'
 
-EXPLICIT = re.compile(r'^(?P<id>(?:REQ|SYS|IF|G|R)[-_]\d+(?:[.\-_]\d+)*|\d+(?:\.\d+)+)[\s:|)]+(?P<text>.+)$', re.I)
+EXPLICIT = re.compile(r'^(?P<id>(?:T[İI]D|REQ|SYS|IF|G|R)[-_]\d+(?:[.\-_]\d+)*|\d+(?:\.\d+)+)[\s:|)]+(?P<text>.+)$', re.I)
 NUMBERED = re.compile(r'^\d+\.\s+(.+)$')
 OBLIGATION = re.compile(r'\b(shall|must|will)\b|(?:malıdır|melidir|acaktır|ecektir|zorundadır)', re.I)
 
@@ -54,7 +54,7 @@ def build_catalog_blocks(blocks: list[SourceBlock]) -> list[RequirementEntry]:
         if explicit:
             flush()
             rid = explicit.group('id')
-            pending_id = 'REQ-' + rid if rid[0].isdigit() else rid.upper()
+            pending_id = 'REQ-' + rid if rid[0].isdigit() else rid.upper().replace('TİD', 'TID')
             pending = [line]; locations = [b.location]
         elif pending and pending_id and b.kind != 'table':
             # Wrapped lines/paragraphs belong to the explicit requirement until a

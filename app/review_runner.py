@@ -237,7 +237,7 @@ def run_review(client, entries, architecture, check_proposal, checkpoint, tasks=
                     report['retry_tasks'].append(part)
             else:
                 report['retry_tasks'].append(part)
-            if code in ('AUTHENTICATION', 'ACCESS_DENIED', 'ENDPOINT_OR_MODEL', 'RATE_LIMIT', 'NETWORK', 'TLS', 'TIMEOUT', 'SERVICE_UNAVAILABLE', 'REQUEST_FORMAT', 'INVALID_HEADER', 'TLS_RUNTIME', 'WORKER_EXIT', 'TIME_BUDGET', 'CANCELLED'):
+            if code in ('AUTHENTICATION', 'ACCESS_DENIED', 'ENDPOINT_OR_MODEL', 'RATE_LIMIT', 'NETWORK', 'TLS', 'TIMEOUT', 'SERVICE_UNAVAILABLE', 'GATEWAY_TIMEOUT', 'REQUEST_FORMAT', 'INVALID_HEADER', 'TLS_RUNTIME', 'WORKER_EXIT', 'TIME_BUDGET', 'CANCELLED'):
                 report['retry_tasks'].extend(pending)
                 pending = []
         if isinstance(client.calls, list):

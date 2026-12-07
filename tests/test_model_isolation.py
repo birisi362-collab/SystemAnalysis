@@ -15,7 +15,8 @@ class ModelIsolationTests(unittest.TestCase):
     def setUp(self):
         class Handler(BaseHTTPRequestHandler):
             def do_POST(handler):
-                handler.rfile.read(int(handler.headers['Content-Length']))
+                request_body = handler.rfile.read(int(handler.headers['Content-Length']))
+                self.received = json.loads(request_body)
                 self.request_started.set()
                 time.sleep(self.delay)
                 data=json.dumps(self.payload if self.payload is not None else {'choices':[{'finish_reason':'stop','message':{'content':self.content}}],'usage':{'completion_tokens':5}}).encode()
@@ -144,6 +145,18 @@ class ModelIsolationApiTests(unittest.TestCase):
         next_job=self.wait_job(self.start_review())
         self.assertEqual(next_job['status'],'completed',next_job)
         self.assertEqual(next_job['completed_sections'],1)
+
+    def test_model_settings_above_previous_caps_reach_the_provider(self):
+        self.content = '{"answer":"Tamam."}'
+        response = self.client.post(f"/api/projects/{self.p['id']}/assistant", headers=self.headers,
+            json=dict(version=self.p['version'], message='Tasarımı açıkla.', profile='internal_example',
+                      model='local', base_url=self.url, timeout=3600, max_tokens=131072))
+        self.assertEqual(response.status_code, 200, response.text)
+        job = self.wait_job(response.json()['id'])
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertEqual(job['timeout'], 3600)
+        self.assertGreater(job['transport_calls'][0]['settings']['timeout'], 1800)
+        self.assertEqual(self.received['max_tokens'], 131072)
 
     def test_failed_internal_assistant_keeps_usage_and_provider_details_in_job(self):
         self.http_status=503

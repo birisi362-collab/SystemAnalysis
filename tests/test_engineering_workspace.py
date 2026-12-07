@@ -571,10 +571,31 @@ class EngineeringTests(unittest.TestCase):
         self.assertEqual(response.status_code,403)
         with self.assertRaises(ValueError):self.preview([dict(action='undo',value={})])
 
-    def test_budget_fails_explicitly_without_truncating_document(self):
-        p=deepcopy(self.p);p['state']['source_catalog'][0]['text']='X'*120001
-        with self.assertRaises(LLMError) as caught:assistant_prompt(p,'Sor','chat',[],{},[])
-        self.assertEqual(caught.exception.code,'INPUT_BUDGET')
+    def test_large_chat_context_keeps_complete_current_and_original_sources(self):
+        project = deepcopy(self.p)
+        original = project['original']['source_catalog'][0]
+        current = project['state']['source_catalog'][0]
+        current['text'] = 'Current start ' + 'X' * 120001 + ' current end'
+        shared = dict(original, requirement_id='G-02', text='Shared source entry')
+        project['original']['source_catalog'].append(shared)
+        project['state']['source_catalog'].append(deepcopy(shared))
+        old_only = dict(original, requirement_id='G-03', text='Deleted working entry')
+        project['original']['source_catalog'].append(old_only)
+        prompt = assistant_prompt(project, 'Sor', 'chat', [], {}, [])
+        context = json.loads(prompt.split('\n', 1)[1].split('\nMODE:', 1)[0])
+        self.assertEqual(context['current_tid'], project['state']['source_catalog'])
+        self.assertEqual(context['original_tid'], [original, 'G-02', old_only])
+        self.assertEqual(prompt.count('Shared source entry'), 1)
+        self.assertEqual(prompt.count('current end'), 1)
+
+    def test_malformed_command_value_preserves_answer_without_creating_preview(self):
+        job, turn, _ = self.ask(dict(answer='Kaydı güncellemeyi öneriyorum.', commands=[{
+            'action': 'delete_source', 'id': 'G-01', 'value': None,
+        }]))
+        self.assertEqual(job['status'], 'completed')
+        self.assertIn('JSON nesnesi', turn['result']['proposal_error'])
+        self.assertNotIn('preview', turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['version'], self.p['version'])
 
     def test_original_citation_is_explicit_after_tid_revision(self):
         quote=self.p['original']['source_catalog'][0]['text']

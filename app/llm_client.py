@@ -116,7 +116,9 @@ class LLMClient:
                 if not response.ok and not record.get('provider_message'):
                     record['provider_message']=redact_text(response.text,secrets)
                 self._notify()
-                if response.status_code in (429,500,502,503,504):
+                if response.status_code == 504:
+                    raise LLMError('GATEWAY_TIMEOUT', 'HTTP 504: model gateway timed out. The request was not retried.')
+                if response.status_code in (429,500,502,503):
                     if attempt < self.max_retries:
                         try: delay=float(response.headers.get('Retry-After',2**attempt))
                         except ValueError: delay=2**attempt

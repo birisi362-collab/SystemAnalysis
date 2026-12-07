@@ -4,7 +4,7 @@ Yeni değerlendirme, mühendis tasarımını ve kararlarını değiştirmez. Kul
 
 ## Kullanım
 
-1. **Yeni değerlendirme** ile başlatın. Arayüzde çıktı sınırı başlangıçta 32.768 token; sağlayıcının desteklediği sınır geçerlidir.
+1. **Yeni değerlendirme** ile başlatın. Çıktı sınırı profil ayarlarından gelir. Değeri Model Ayarları bölümünden değiştirebilirsiniz.
 2. Sonuç mesajındaki **Değerlendirme ayrıntıları** düğmesini açın. Bölüm durumlarını, bulgu reddetme nedenlerini, her çağrının token kullanımını ve sağlayıcı açıklamasını burada görebilirsiniz.
 3. Kısmi sonuçta **Eksik bölümleri yeniden dene** yalnızca tamamlanamayan veya kullanılamayan çıktı üreten bölümleri tekrar işler. Önceki geçerli bulgular korunur. Şema değişmişse bu seçenek eski incelemeyi sürdürmez; **Yeni değerlendirme** gerekir.
 4. **Teşhis kaydını indir** ayrıntılı JSON kaydını verir. Eski kayıtların tutulmamış hata mesajları geriye dönük çıkarılamaz.
@@ -32,7 +32,7 @@ Bağlantı alt işleminin aşama kayıtları ana uygulamaya aktarılır. Yerel i
 - `TRUNCATED` / `length`, çıktı bütçesinde kesilmeyi belirtir. Bölüm en fazla iki düzey küçültülür. Her değerlendirmede en fazla 8 bölüm çağrısı yapılır; kalan işler saklanır. Taşıma katmanındaki sınırlı HTTP yeniden denemeleri de toplam süre sınırına tabidir.
 - **Toplam süre sınırı**, bütün model çağrılarını ve yeniden denemeleri birlikte sınırlar. Yeni belge açarken mimari çıkarımı ve ikinci inceleme aynı bütçeyi paylaşır. `TIME_BUDGET` durumunda tamamlanan bulgular korunur. Dosya okuma ve sonuçları diske yazma küçük ek süre oluşturabilir.
 - İstek metni gereksiz JSON boşluklarından arındırılır; aynı kaynak alıntısı her şema öğesinde tekrar gönderilmez. Kaynakların tam metni ve öğelerin kaynak kimlikleri korunur. Tek kaynak grubuna sığan uygun boyuttaki tasarım, aynı içerikle iki kez değerlendirilmez.
-- Kota, kimlik doğrulama, bağlantı veya zaman aşımı hatalarında diğer çağrılar durdurulur. Zaman aşımında otomatik aynı istek tekrarlanmaz.
+- Kota, kimlik doğrulama, bağlantı veya zaman aşımı hatalarında diğer çağrılar durdurulur. Yerel zaman aşımında ve ağ geçidi HTTP 504 döndürdüğünde aynı istek otomatik tekrarlanmaz.
 - Kaynakta bulunmayan alıntı, bilinmeyen kaynak/öğe kimliği ve biçimi bozuk bulgu diğer geçerli bulguları düşürmez. Sorunlu model çıktısı teşhis bölümünde ayrı tutulur. Bu, mühendisin çözmesi gereken bir kanıtlama görevi değildir.
 - Desteklenen bulgunun değişiklik önerisi uygulanamıyorsa bulgu korunur, yürütülebilir öneri kaldırılır ve nedeni gösterilir. Alıntı veya kimlikler tahmin edilerek düzeltilmez.
 - Eşdeğer kayıtlar yalnızca açıklama, önem, tür, kaynak/öğe ilişkileri ve önerileri eşleştiğinde birleştirilir. Farklı açıklamalar otomatik olarak aynı mühendislik konusu sayılmaz.

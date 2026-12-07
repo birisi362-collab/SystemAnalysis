@@ -248,11 +248,19 @@ export function ChangePreview({
                 <b>{label}</b>
                 <div>
                   <small>Önce</small>
-                  <p>{readableText(display(c.before?.[key]), project)}</p>
+                  <p>
+                    {c.kind === "requirement"
+                      ? display(c.before?.[key])
+                      : readableText(display(c.before?.[key]), project)}
+                  </p>
                 </div>
                 <div>
                   <small>Sonra</small>
-                  <p>{readableText(display(c.after?.[key]), project)}</p>
+                  <p>
+                    {c.kind === "requirement"
+                      ? display(c.after?.[key])
+                      : readableText(display(c.after?.[key]), project)}
+                  </p>
                 </div>
               </div>
             ))}
@@ -395,7 +403,7 @@ export function TidPanel({
     ? project.original.source_catalog
     : project.state.source_catalog;
   const visible = sources.filter((s) =>
-    `${s.text} ${s.section || ""} ${s.original_id || ""}`
+    `${s.requirement_id} ${s.text} ${s.section || ""} ${s.original_id || ""}`
       .toLocaleLowerCase("tr")
       .includes(query.toLocaleLowerCase("tr")),
   );
@@ -468,6 +476,7 @@ export function TidPanel({
             onChange={(e) => {
               setOriginal(e.target.value === "original");
               setSelected(null);
+              onContextChange(null);
             }}
             disabled={!!edit}
           >
@@ -492,6 +501,8 @@ export function TidPanel({
             disabled={busy || !!edit}
             onClick={() =>
               onAssistant({
+                mode: "tid",
+                selection: null,
                 message:
                   "Güncel şemaya ve mühendis kararlarına göre çalışma TİD’inde gereken güncellemeleri öner. Orijinal belge ile farkları açıkla.",
               })
@@ -1045,6 +1056,7 @@ export function AssistantPanel({
   connectionError,
 }) {
   const [message, setMessage] = useState(""),
+    [mode, setMode] = useState("chat"),
     [turns, setTurns] = useState([]),
     [error, setError] = useState(""),
     [working, setWorking] = useState(false),
@@ -1068,9 +1080,8 @@ export function AssistantPanel({
   }, [project.id, job?.status]);
   useEffect(() => {
     if (request?.message) {
-      setMessage((m) =>
-        m.trim() ? m + "\n\n" + request.message : request.message,
-      );
+      setMode(request.mode || "chat");
+      setMessage(request.message);
       onRequestHandled();
     }
   }, [request]);
@@ -1090,12 +1101,13 @@ export function AssistantPanel({
         ...modelSettings.getSettings(),
         version: project.version,
         message,
-        mode: "chat",
+        mode,
         actor: actor.trim() || "Mühendis",
         selection: context || {},
       });
       onJob(result);
       setMessage("");
+      setMode("chat");
     } catch (e) {
       setError(e.message);
     } finally {
@@ -1204,7 +1216,12 @@ export function AssistantPanel({
                         {c.document === "original"
                           ? "Orijinal TİD"
                           : "Çalışma TİD’i"}{" "}
-                        · {sourceName(project, c.source_id)}
+                        ·{" "}
+                        {c.document === "original"
+                          ? project.original.source_catalog.find(
+                              (source) => source.requirement_id === c.source_id,
+                            )?.original_id || c.source_id
+                          : sourceName(project, c.source_id)}
                       </b>
                       <p>{c.quote}</p>
                     </blockquote>
@@ -1278,6 +1295,18 @@ export function AssistantPanel({
           </p>
         )}
         <form className="chat-composer" onSubmit={send}>
+          {mode === "tid" && (
+            <div className="context-chip">
+              <span>Çalışma TİD’i için öneri</span>
+              <button
+                type="button"
+                aria-label="TİD modundan çık"
+                onClick={() => setMode("chat")}
+              >
+                <X size={14} />
+              </button>
+            </div>
+          )}
           {contextLabel && (
             <div className="context-chip" title={contextLabel}>
               <span>

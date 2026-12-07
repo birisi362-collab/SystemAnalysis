@@ -669,7 +669,8 @@ export default function App() {
   };
   const askAssistant = (request) => {
     setAssistantRequest(request);
-    if (request?.selection) setSelectionContext(request.selection);
+    if (request && "selection" in request)
+      setSelectionContext(request.selection);
     setAssistantOpen(true);
   };
   const running = job && ["queued", "running"].includes(job.status);
