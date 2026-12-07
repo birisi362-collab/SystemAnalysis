@@ -22,7 +22,8 @@ class ModelIsolationTests(unittest.TestCase):
                 if self.events is None:
                     frames = [json.dumps(self.payload if self.payload is not None else {'choices':[{'finish_reason':'stop','message':{'content':self.content}}],'usage':{'completion_tokens':5}}).encode()]
                 else:
-                    frames = [b'data: ' + (json.dumps(e).encode() if isinstance(e, dict) else e) + b'\n\n' for e in self.events]
+                    events = self.events(self.received) if callable(self.events) else self.events
+                    frames = [b'data: ' + (json.dumps(e).encode() if isinstance(e, dict) else e) + b'\n\n' for e in events]
                 try:
                     handler.send_response(self.http_status)
                     handler.send_header('Content-Length', str(sum(map(len, frames))))
@@ -169,6 +170,19 @@ class ModelIsolationTests(unittest.TestCase):
                 self.assertNotIn('first_content_seconds', call)
                 self.assertNotIn('PRIVATE', json.dumps(client.calls))
 
+    def test_idle_timeout_allows_stream_longer_than_single_gap_limit(self):
+        self.frame_delay = .22
+        self.events = [
+            {'choices': [{'delta': {'reasoning_content': 'private'}}]},
+            {'choices': [{'delta': {'content': '{"find'}}]},
+            {'choices': [{'delta': {'content': 'ings":[]}'}, 'finish_reason': 'stop'}]},
+            b'[DONE]',
+        ]
+        client = LLMClient(self.url, isolate=True, timeout=.4,
+                           idle_timeout_only=True, stream_json=True)
+        self.assertEqual(client.extract_json('system', 'user'), {'findings': []})
+        self.assertGreater(client.calls[0]['seconds'], .4)
+
     def test_stream_ending_without_finish_reason_is_reported_as_interrupted(self):
         self.events = [{'choices': [{'delta': {'reasoning': 'PRIVATE'}}]}]
         client = LLMClient(self.url, isolate=True, timeout=5, response_kind='chat_text', stream_chat=True)
@@ -232,6 +246,104 @@ class ModelIsolationApiTests(unittest.TestCase):
         self.assertIn('first_content_seconds', diagnostics['transport_calls'][0])
         conversation = self.client.get(f"/api/projects/{self.p['id']}/conversation").json()
         self.assertEqual(conversation[-1]['result']['answer'], 'Merhaba.')
+
+    def test_internal_profile_opens_document_using_streamed_architecture(self):
+        source = self.root/'requirements.txt'
+        source.write_text('G-1: Sayaç ölçümü kaydedecektir.', encoding='utf-8')
+        body = json.dumps({'system_name': 'Ölçüm', 'components': [
+            {'id': 'meter', 'name': 'Sayaç', 'evidence': [
+                {'requirement_id': 'G-1', 'quote': 'Sayaç ölçümü kaydedecektir.'}
+            ]}], 'connections': []}, ensure_ascii=False)
+        public_notes = 'SYS | Ölçüm\nUNIT | meter | Sayaç | component | G-1 | Sayaç ölçümü kaydedecektir.'
+        requests = []
+
+        def events(payload):
+            requests.append(payload)
+            if payload.get('reasoning_effort') == 'low':
+                return [
+                    {'choices': [{'delta': {'content': '<think>PRIVATE'}}]},
+                    {'choices': [{'delta': {'content': '</think>```text\n' + public_notes + '\n```'}, 'finish_reason': 'stop'}]},
+                    b'[DONE]',
+                ]
+            content = '{"components":[],"connections":[],"system_name":"Ölçüm"}' if len(requests) == 2 else body
+            return [
+                {'choices': [{'delta': {'content': content[:20]}}]},
+                {'choices': [{'delta': {'content': content[20:]}, 'finish_reason': 'stop'}]},
+                b'[DONE]',
+            ]
+
+        self.events = events
+        response = self.client.post('/api/analysis', headers=self.headers, json={
+            'input_path': str(source), 'profile': 'internal_deepseek', 'two_pass': False,
+            'model': 'local-fixture', 'base_url': self.url, 'timeout': 10,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        job = self.wait_job(response.json()['id'])
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertEqual([payload['reasoning_effort'] for payload in requests], ['low', 'none', 'none'])
+        self.assertTrue(all(payload['stream'] for payload in requests))
+        self.assertTrue(all('temperature' not in payload for payload in requests))
+        self.assertEqual(requests[1]['messages'][1], requests[2]['messages'][1])
+        self.assertNotIn('PRIVATE', str(requests))
+        self.assertIn('UNIT | meter', requests[1]['messages'][1]['content'])
+        self.assertNotIn('JSON shape:', requests[0]['messages'][1]['content'])
+        project = self.client.get('/api/projects/' + job['project_id']).json()
+        self.assertEqual(project['state']['architecture']['components'][0]['name'], 'Sayaç')
+        diagnostics = self.client.get('/api/jobs/' + job['id'] + '/diagnostics').text
+        self.assertNotIn('PRIVATE', diagnostics)
+        from pathlib import Path
+        record = Path(job['output_path'])/'run_record.json'
+        saved = record.read_text(encoding='utf-8')
+        self.assertNotIn('PRIVATE', saved)
+        self.assertIn(public_notes, json.loads(saved)['exchanges'][0]['parsed']['answer'])
+        traces = json.loads(diagnostics)['transport_calls']
+        self.assertEqual([trace['settings']['extraction_stage'] for trace in traces], ['notes', 'format', 'format'])
+
+    def test_adaptive_extraction_retries_visible_truncation_and_resumes_remaining_groups(self):
+        source = self.root/'resume.txt'
+        source.write_text('\n'.join(f'G-{i}: Sayaç {i} ölçümü kaydedecektir.' for i in range(1, 5)), encoding='utf-8')
+        observed = []
+        pause = True
+
+        def events(payload):
+            prompt = payload['messages'][1]['content']
+            rows = json.loads(prompt.splitlines()[0].removeprefix('Source records: '))
+            ids = [row['id'] for row in rows]
+            observed.append((ids, payload['max_tokens'], payload['reasoning_effort']))
+            self.http_status = 504 if pause and ids == ['G-4'] else 200
+            answer = 'SYS | Ölçüm\n' + '\n'.join(
+                f"UNIT | meter{row['id'][-1]} | Sayaç {row['id'][-1]} | component | {row['id']} | {row['text']}"
+                for row in rows)
+            finish = 'length' if ids[0] == 'G-1' and payload['max_tokens'] == 8192 else 'stop'
+            return [{'choices': [{'delta': {'content': answer}, 'finish_reason': finish}]}, b'[DONE]']
+
+        self.events = events
+        settings = {'profile': 'internal_deepseek', 'base_url': self.url, 'model': 'fixture',
+                    'two_pass': False, 'request_timeout': 2, 'analysis_timeout': 0, 'max_tokens': 12288}
+        start = self.client.post('/api/analysis', headers=self.headers, json={**settings, 'input_path': str(source)})
+        self.assertEqual(start.status_code, 200, start.text)
+        first = self.wait_job(start.json()['id'])
+        self.assertEqual(first['status'], 'partial', first)
+        self.assertTrue(first['can_resume_extraction'])
+        self.assertEqual(first['timeout'], 0)
+        self.assertEqual(first['request_timeout'], 2)
+        self.assertNotIn('source_path', first)
+        self.assertEqual(observed, [
+            (['G-1', 'G-2', 'G-3'], 8192, 'low'),
+            (['G-1', 'G-2', 'G-3'], 12288, 'low'),
+            (['G-4'], 8192, 'low'),
+        ])
+        pause = False
+        second = self.client.post('/api/analysis', headers=self.headers, json={**settings, 'resume_job_id': first['id']})
+        self.assertEqual(second.status_code, 200, second.text)
+        final = self.wait_job(second.json()['id'])
+        self.assertEqual(final['status'], 'completed', final)
+        self.assertFalse(final['can_resume_extraction'])
+        self.assertEqual(observed[3:], [(['G-4'], 8192, 'low')])
+        project = self.client.get('/api/projects/' + final['project_id']).json()
+        self.assertEqual([c['name'] for c in project['state']['architecture']['components']],
+                         [f'Sayaç {i}' for i in range(1, 5)])
+        self.assertNotEqual(first['project_id'], final['project_id'])
 
     def wait_job(self,jid):
         end=time.monotonic()+5

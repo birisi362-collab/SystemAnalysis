@@ -523,8 +523,19 @@ export default function App() {
         const saved = localStorage.getItem("workbench.project");
         const p = b.projects.find((p) => p.id === saved) || b.projects[0];
         if (p) load(await api("/projects/" + p.id));
+        const continued = new Set(
+          b.jobs
+            .filter((j) => j.status === "completed" || j.can_resume_extraction)
+            .map((j) => j.resumed_from),
+        );
         setJob(
           b.jobs.find((j) => ["queued", "running"].includes(j.status)) ||
+            b.jobs.find(
+              (j) =>
+                j.can_resume_extraction &&
+                !continued.has(j.id) &&
+                (!j.project_id || j.project_id === p?.id),
+            ) ||
             b.jobs.find(
               (j) =>
                 (j.mode === "review" || j.calls !== undefined) &&
@@ -816,7 +827,19 @@ export default function App() {
               Değerlendirme ayrıntıları
             </Button>
           )}
+          {!running && job.can_resume_extraction && (
+            <Button
+              disabled={busy || editing}
+              onClick={() => {
+                modelSettings.select(job.profile);
+                setDrawer("resume");
+              }}
+            >
+              İlk mimariye devam et
+            </Button>
+          )}
           {project &&
+            !job.can_resume_extraction &&
             ((job.status === "partial" && job.project_id === project.id) ||
               (["failed", "interrupted", "cancelled"].includes(job.status) &&
                 job.mode === "review" &&
@@ -999,12 +1022,14 @@ export default function App() {
           />
         </Drawer>
       )}
-      {["open", "review"].includes(drawer) && bootstrap && (
+      {["open", "review", "resume"].includes(drawer) && bootstrap && (
         <Drawer
           title={
             drawer === "review"
               ? "Güncel tasarımı değerlendir"
-              : "Belge veya çalışma aç"
+              : drawer === "resume"
+                ? "İlk mimariye devam et"
+                : "Belge veya çalışma aç"
           }
           onClose={() => setDrawer(null)}
         >
@@ -1013,6 +1038,7 @@ export default function App() {
             onModelSettings={() => setSettingsOpen(true)}
             reevaluate={drawer === "review"}
             retryJob={drawer === "review" && retryOnly ? job : null}
+            resumeJob={drawer === "resume" ? job : null}
             onClose={() => setDrawer(null)}
             onProject={(p) => {
               load(p);
@@ -1072,6 +1098,9 @@ function JobProgress({ job, online }) {
     <small className="job-progress">
       {reviewProgress(job) ? `${reviewProgress(job)} · ` : ""}
       {active ? "Geçen süre" : "Süre"}: {duration(seconds)}
+      {active && job.request_timeout
+        ? ` · İstek başına veri bekleme sınırı: ${duration(job.request_timeout)}`
+        : ""}
       {active && job.timeout
         ? ` · Toplam süre sınırı: ${duration(job.timeout)}`
         : ""}

@@ -1,4 +1,5 @@
 """Bounded OpenAI-compatible transport. No automatic model/provider substitution."""
+from copy import copy
 import hashlib
 import json
 import os
@@ -12,7 +13,7 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 import requests
 from urllib3.exceptions import ReadTimeoutError
-from .assistant_response import AssistantFormatError, chat_answer, parse_assistant_content
+from .assistant_response import AssistantFormatError, chat_answer, parse_assistant_content, visible_text
 from .chat_stream import collect_chat
 from .transport_diagnostics import safe_calls, safe_usage, redact_text, progress_snapshot
 
@@ -27,7 +28,9 @@ class LLMClient:
                  include_reasoning=None, chat_completions_path='/chat/completions',
                  chat_completions_url=None, max_retries=1, isolate=False, cancel_event=None, deadline=None,
                  response_kind='json', on_progress=None, stream_chat=False, stream_include_usage=True,
-                 chat_template_kwargs=None, thinking_token_budget=None, reasoning_effort=None, **kwargs):
+                 chat_template_kwargs=None, thinking_token_budget=None, reasoning_effort=None,
+                 temperature=0, stream_json=False, two_stage_extraction=False,
+                 extraction_stage=None, idle_timeout_only=False, adaptive_extraction=False, **kwargs):
         self.base_url=base_url.strip().rstrip('/'); self.api_key=api_key.strip(); self.model=model.strip()
         self.timeout=timeout; self.json_mode=json_mode; self.max_tokens=max_tokens
         self.extra_headers={k:v for k,v in (extra_headers or {}).items() if v}
@@ -36,7 +39,14 @@ class LLMClient:
         self.max_retries=max_retries; self.calls=[]
         self.isolate=isolate; self.cancel_event=cancel_event; self.deadline=deadline
         self.response_kind=response_kind
-        self.stream_chat=stream_chat and response_kind == 'chat_text'
+        self.stream_chat=stream_chat
+        self.stream_json=stream_json
+        self.stream_response=stream_chat if response_kind == 'chat_text' else stream_json
+        self.temperature=temperature
+        self.two_stage_extraction=two_stage_extraction
+        self.extraction_stage=extraction_stage
+        self.idle_timeout_only=idle_timeout_only
+        self.adaptive_extraction=adaptive_extraction
         self.scoped_review = kwargs.get("scoped_review", "deepseek" in self.model.lower())
         self.stream_include_usage=stream_include_usage
         self.thinking_options={key: value for key, value in (
@@ -61,8 +71,9 @@ class LLMClient:
         if url.port: host+=':'+str(url.port)
         return dict(model=self.model, endpoint=urlunsplit((url.scheme,host,url.path,'','')),
                     timeout=self.timeout, json_mode=self.json_mode, max_tokens=self.max_tokens,
-                    max_retries=self.max_retries, temperature=0, include_reasoning=self.include_reasoning,
-                    tls_verified=self.verify_ssl, stream=self.stream_chat)
+                    max_retries=self.max_retries, temperature=self.temperature, include_reasoning=self.include_reasoning,
+                    tls_verified=self.verify_ssl, stream=self.stream_response,
+                    extraction_stage=self.extraction_stage, reasoning_effort=self.thinking_options.get('reasoning_effort'))
 
     def _notify(self):
         if self.on_progress:
@@ -72,13 +83,38 @@ class LLMClient:
         return dict(system_chars=len(system), user_chars=len(user), input_chars=len(system)+len(user),
                     input_utf8_bytes=len((system+user).encode('utf-8')))
 
+    def extract_stage(self, system, user, *, stage, retry=False, token_limit=None):
+        """Keep per-stage settings local while collecting every call in the same job."""
+        request = copy(self)
+        request.extraction_stage = stage
+        if stage == 'notes':
+            request.response_kind = 'chat_text'
+            request.stream_chat = self.stream_json
+            request.stream_response = request.stream_chat
+        elif stage == 'format':
+            request.response_kind = 'json'
+            request.stream_response = self.stream_json
+            request.thinking_options = {'reasoning_effort': 'none'}
+            request.include_reasoning = None
+            request.max_tokens = min(self.max_tokens, 4096 if retry else 2048)
+        else:
+            raise ValueError('Unknown first architecture stage.')
+        if token_limit is not None:
+            request.max_tokens = min(request.max_tokens, token_limit)
+        try:
+            return request.extract_json(system, user)
+        finally:
+            self.calls = request.calls
+
     def extract_json(self, system_prompt, user_prompt):
         if self.isolate:
             return self._isolated_json(system_prompt,user_prompt)
-        payload=dict(model=self.model,temperature=0,max_tokens=self.max_tokens,
-                     messages=[dict(role='system',content=system_prompt),dict(role='user',content=user_prompt)],stream=self.stream_chat)
+        payload=dict(model=self.model,max_tokens=self.max_tokens,
+                     messages=[dict(role='system',content=system_prompt),dict(role='user',content=user_prompt)],stream=self.stream_response)
+        if self.temperature is not None:
+            payload["temperature"] = self.temperature
         payload.update(self.thinking_options)
-        if self.stream_chat and self.stream_include_usage:
+        if self.stream_response and self.stream_include_usage:
             payload['stream_options'] = {'include_usage': True}
         if self.json_mode and self.response_kind != 'chat_text':
             payload['response_format'] = {'type':'json_object'}
@@ -114,7 +150,7 @@ class LLMClient:
                     if isinstance(value,str) and value:
                         record['request_id']=redact_text(value,secrets,200);break
                 self._notify()
-                event_stream = self.stream_chat and response.ok and 'text/event-stream' in response.headers.get('Content-Type', '').lower()
+                event_stream = self.stream_response and response.ok and 'text/event-stream' in response.headers.get('Content-Type', '').lower()
                 if event_stream:
                     record['phase'] = 'reading_stream'
                     self._notify()
@@ -190,6 +226,12 @@ class LLMClient:
                 ):
                     raise LLMError('REASONING_EXHAUSTED', 'The model reached the token limit before producing a visible answer.')
                 if self.response_kind != 'chat_text':
+                    if isinstance(content, str) and content.strip().lstrip('\ufeff').startswith('<think>'):
+                        try:
+                            content = visible_text(content)
+                        except AssistantFormatError as exc:
+                            raise LLMError(exc.code, str(exc)) from exc
+                        message['content'] = content
                     record['response']={'content':content,'tool_calls':message.get('tool_calls')}
                 if truncated and self.response_kind != 'chat_text':
                     raise LLMError('TRUNCATED','Output token limit reached; increase max_tokens or reduce document size.')
@@ -233,7 +275,10 @@ class LLMClient:
 
     def _isolated_json(self, system, user):
         start=time.monotonic()
-        remaining=min(self.timeout, self.deadline-start) if self.deadline is not None else self.timeout
+        wall_limit = self.deadline
+        if not self.idle_timeout_only:
+            wall_limit = min(wall_limit, start+self.timeout) if wall_limit is not None else start+self.timeout
+        remaining = min(self.timeout, wall_limit-start) if wall_limit is not None else self.timeout
         if self.cancel_event and self.cancel_event.is_set():
             raise LLMError('CANCELLED','Değerlendirme durduruldu.')
         if remaining<=0:
@@ -250,12 +295,14 @@ class LLMClient:
                 latest=snapshot
                 self.calls=previous+snapshot
                 self._notify()
-        config=dict(base_url=self.base_url,api_key=self.api_key,model=self.model,timeout=remaining,
+        config=dict(base_url=self.base_url,api_key=self.api_key,model=self.model,
+                    timeout=self.timeout if self.idle_timeout_only else remaining,
                     max_tokens=self.max_tokens,json_mode=self.json_mode,extra_headers=self.extra_headers,
                     ca_bundle=self.ca_bundle,verify_ssl=self.verify_ssl,include_reasoning=self.include_reasoning,
                     chat_completions_path=self.chat_completions_path,chat_completions_url=self.chat_completions_url,max_retries=self.max_retries,
                     response_kind=self.response_kind,stream_chat=self.stream_chat,
-                    stream_include_usage=self.stream_include_usage,**self.thinking_options)
+                    stream_include_usage=self.stream_include_usage, stream_json=self.stream_json,
+                    temperature=self.temperature, extraction_stage=self.extraction_stage, **self.thinking_options)
         payload=json.dumps(dict(settings=config,system=system,user=user),ensure_ascii=True)
         env=os.environ.copy()
         # Use the base executable directly so terminating a Windows venv redirector cannot leave its child running.
@@ -272,11 +319,13 @@ class LLMClient:
             while True:
                 if self.cancel_event and self.cancel_event.is_set():
                     raise LLMError('CANCELLED','Değerlendirme durduruldu. Tamamlanan bölüm sonuçları korundu.')
-                if time.monotonic()-start>=remaining:
+                until_deadline = wall_limit-time.monotonic() if wall_limit is not None else None
+                if until_deadline is not None and until_deadline <= 0:
                     code='TIME_BUDGET' if self.deadline is not None else 'TIMEOUT'
                     raise LLMError(code,'Değerlendirme süre sınırına ulaştı; kalan bölümler saklandı.')
                 try:
-                    output,errors=process.communicate(payload if first else None,timeout=min(.25,max(.01,remaining-(time.monotonic()-start))))
+                    poll_interval = .25 if until_deadline is None else min(.25, max(.01, until_deadline))
+                    output,errors=process.communicate(payload if first else None,timeout=poll_interval)
                     break
                 except subprocess.TimeoutExpired as exc:
                     first=False

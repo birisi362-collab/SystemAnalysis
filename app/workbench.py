@@ -26,7 +26,7 @@ from .llm_client import FixtureClient, LLMClient, LLMError
 from .models import FinalModel, AnalysisResult, ArchitectureModel
 from .requirement_catalog import RequirementEntry
 from .review_topics import fingerprint
-from .pipeline import run
+from .pipeline import EXTRACTION_CHECKPOINT, read_extraction_checkpoint, run
 from .renderer import write_outputs
 from .review_store import ReviewStore, ConflictError, ReviewIntakeError, now
 from .settings import ROOT, load_settings
@@ -83,6 +83,9 @@ class AnalysisBody(BaseModel):
     model: str | None = None
     api_key: str | None = None
     retry_job_id: str | None = None
+    resume_job_id: str | None = None
+    request_timeout: int | None = Field(default=None, ge=1, le=MAX_SAFE_INTEGER)
+    analysis_timeout: int | None = Field(default=None, ge=0, le=MAX_SAFE_INTEGER)
 
 class PreviewBody(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -121,6 +124,9 @@ def review_failure(exc):
         'WORKER_EXIT':'Model bağlantı işlemi beklenmedik biçimde durdu. Uygulama korunuyor; teşhis ayrıntılarını kontrol edin.',
         'NETWORK':'Model hizmetine ulaşılamadı. İnternet veya kurum ağı bağlantısını kontrol edin.',
         'TLS':'Model hizmetinin güvenli bağlantısı doğrulanamadı. Kurumunuzun onaylı sertifika ayarlarını kontrol edin.',
+        'RESUME_SOURCE_CHANGED':'Kaynak belge değişti. Güncel belge için yeni analiz başlatın.',
+        'RESUME_PROFILE':'Devam etmek için bölümlü çıkarımı destekleyen profili kullanın.',
+        'EXTRACTION_FORMAT':'Mimari notları işlem kaydına yazıldı, ancak model bunları geçerli bir şemaya dönüştüremedi.',
         'INVALID_JSON':'Model geçerli JSON üretmedi. İncelemeyi yeniden deneyin veya farklı profil seçin.',
         'REQUEST_FORMAT':'Model hizmeti gönderilen ayarları kabul etmedi. Değerlendirme ayrıntılarında sağlayıcının yanıtını kontrol edin.',
         'HTTP_ERROR':'Model hizmeti HTTP hatası döndürdü. Değerlendirme ayrıntılarını kontrol edin.',
@@ -139,7 +145,7 @@ def review_failure(exc):
 
 def job_view(job):
     # Full prompts and quarantined model output are available only in the detail view.
-    return {k:v for k,v in job.items() if k != 'review_report'}
+    return {k:v for k,v in job.items() if k not in {'review_report', 'source_path'}}
 
 
 def create_app(data_dir=None, dist_dir=None):
@@ -155,11 +161,23 @@ def create_app(data_dir=None, dist_dir=None):
             job.update(summarize_calls(calls))
             if persist: store.save_job(job)
 
+    def pending_extraction(job):
+        if job.get('mode') != 'live' or not job.get('source_path') or not job.get('output_path'):
+            return None
+        path = Path(job['output_path'])/EXTRACTION_CHECKPOINT
+        try:
+            return path if read_extraction_checkpoint(path)['pending'] else None
+        except (OSError, ValueError):
+            return None
+
     @asynccontextmanager
     async def lifespan(app):
         for job in store.jobs():
             if job['status'] in ('queued', 'running'):
                 job.update(status='interrupted', message='Uygulama kapanmış. Yeni analiz başlatabilirsiniz; önceki teşhis dosyaları korunuyor.')
+                if pending_extraction(job):
+                    job['can_resume_extraction'] = True
+                    job['message'] = 'Uygulama kapandı. İlk mimari çıkarımı kayıtlı gruplardan sürdürülebilir.'
                 if job.get('review_report'):
                     report = job['review_report']
                     report['retry_tasks'] += report.get('remaining_tasks', [])
@@ -220,7 +238,7 @@ def create_app(data_dir=None, dist_dir=None):
         result = []
         for path in sorted((ROOT/'profiles').glob('*.json')):
             cfg = load_settings(path)
-            result.append(dict(id=path.stem, model=cfg.get('model', ''), base_url=cfg.get('base_url', ''), has_key=bool(cfg.get('api_key')), timeout=cfg.get('timeout', 600), max_tokens=cfg.get('max_tokens', 8192), stream_chat=cfg.get('stream_chat', False)))
+            result.append(dict(id=path.stem, model=cfg.get('model', ''), base_url=cfg.get('base_url', ''), has_key=bool(cfg.get('api_key')), timeout=cfg.get('timeout', 600), max_tokens=cfg.get('max_tokens', 8192), stream_chat=cfg.get('stream_chat', False), request_timeout=cfg.get('request_timeout'), analysis_timeout=cfg.get('analysis_timeout')))
         return result
 
     @api.get('/api/bootstrap')
@@ -369,7 +387,17 @@ def create_app(data_dir=None, dist_dir=None):
         valid_profiles = {p['id'] for p in profiles()}
         if body.profile not in valid_profiles:
             raise ValueError('Profil bulunamadı.')
-        source = ROOT/'evaluation/cases/dev_01.txt' if body.demo else Path(body.input_path.strip().strip('"')).expanduser()
+        previous = None
+        resume_from = None
+        if body.resume_job_id:
+            previous = next((job for job in store.jobs() if job['id'] == body.resume_job_id), None)
+            if not previous or previous['status'] not in {'partial', 'failed', 'cancelled', 'interrupted'}:
+                raise ValueError('Sürdürülebilecek bir ilk mimari çıkarımı bulunamadı.')
+            resume_from = pending_extraction(previous)
+            if not resume_from or previous.get('profile') != body.profile or body.demo:
+                raise ValueError('İlk mimari çıkarımına aynı model profiliyle devam edin.')
+        source = Path(previous['source_path']) if previous else (
+            ROOT/'evaluation/cases/dev_01.txt' if body.demo else Path(body.input_path.strip().strip('"')).expanduser())
         if not source.is_absolute():
             source = ROOT/source
         if not source.is_file() or source.suffix.lower() not in {'.txt', '.docx', '.pdf'}:
@@ -383,12 +411,22 @@ def create_app(data_dir=None, dist_dir=None):
                 cfg[key] = supplied
         if not body.demo and ('YOUR-' in cfg.get('model', '') or 'YOUR-' in cfg.get('base_url', '')):
             raise ValueError('İç ağ profili için gerçek sunucu ve model bilgisini girin.')
+        scoped = cfg.get('scoped_review', 'deepseek' in cfg['model'].lower()) is True
+        request_timeout = body.request_timeout if body.request_timeout is not None else cfg.get('request_timeout')
+        independent_timeout = scoped and not body.demo and request_timeout is not None
+        total_timeout = (body.analysis_timeout if body.analysis_timeout is not None else cfg.get('analysis_timeout', 0)) if independent_timeout else body.timeout
+        two_pass = previous['two_pass'] if previous else body.two_pass
+        if independent_timeout:
+            cfg.update(timeout=request_timeout, idle_timeout_only=True)
         with job_lock:
             if any(j['status'] in ('queued', 'running') for j in store.jobs()):
                 raise HTTPException(409, 'Bir analiz zaten çalışıyor. Tamamlanmasını bekleyin.')
             jid = uuid.uuid4().hex
             out = ROOT/'outputs'/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-            job = dict(id=jid, created=now(), status='queued', message='Analiz hazırlanıyor.', input_name=source.name, output_path=str(out), project_id=None, mode='fixture' if body.demo else 'live', max_tokens=cfg['max_tokens'], timeout=cfg['timeout'])
+            job = dict(id=jid, created=now(), status='queued', message='Analiz hazırlanıyor.', input_name=source.name, output_path=str(out), project_id=None, mode='fixture' if body.demo else 'live', max_tokens=cfg['max_tokens'], timeout=total_timeout,
+                       profile=body.profile, source_path=str(source.resolve()), two_pass=two_pass,
+                       request_timeout=request_timeout if independent_timeout else None,
+                       resumed_from=body.resume_job_id)
             controls[jid]=threading.Event()
             store.save_job(job)
 
@@ -405,14 +443,15 @@ def create_app(data_dir=None, dist_dir=None):
                         report=json.loads(report_path.read_text(encoding='utf-8'))
                         job.update(active_section=report.get('active_section'), completed_sections=sum(s['status'] in ('completed','partial') for s in report['sections']), total_sections=report.get('total_sections'))
                     store.save_job(job)
-                client = FixtureClient(ROOT/'evaluation/cases/dev_01.fixture.json') if body.demo else LLMClient(**cfg,isolate=True,cancel_event=controls[jid],deadline=time.monotonic()+cfg['timeout'],
+                client = FixtureClient(ROOT/'evaluation/cases/dev_01.fixture.json') if body.demo else LLMClient(**cfg,isolate=True,cancel_event=controls[jid],deadline=time.monotonic()+total_timeout if total_timeout else None,
                     on_progress=lambda calls: record_transport(job,calls))
-                final = run(str(source), str(out), client, two_pass=body.two_pass, progress=progress)
+                final = run(str(source), str(out), client, two_pass=two_pass, progress=progress, resume_from=resume_from)
                 project = store.import_run(out)
-                job.update(status='partial' if final.review_status in ('failed','partial') else 'completed', project_id=project['id'], message='İnceleme hazır.' if final.review_status not in ('failed','partial') else 'Mimari hazır; değerlendirme yanıtı tamamen işlenemedi. Ayrıntıları inceleyebilirsiniz.')
+                job.update(status='partial' if final.review_status in ('failed','partial') else 'completed', project_id=project['id'], message=('Mimari hazır.' if final.review_status == 'skipped' else 'İnceleme hazır.') if final.review_status not in ('failed','partial') else 'Mimari hazır; değerlendirme yanıtı tamamen işlenemedi. Ayrıntıları inceleyebilirsiniz.')
                 missing = final.run_metadata.get('incomplete_extraction_groups')
                 if missing:
                     job['message'] = f'Kısmi mimari kaydedildi. {len(missing)} kaynak parçası çıkarılamadı. Eksik kaynaklar işlem kaydında listelenir.'
+                quality_notes = final.run_metadata.get('extraction_quality_notes')
                 report_path=out/'review_diagnostics.json'
                 if report_path.exists():
                     report=json.loads(report_path.read_text(encoding='utf-8'))
@@ -422,6 +461,8 @@ def create_app(data_dir=None, dist_dir=None):
                     if failure:
                         code, explanation=review_failure(LLMError(failure['error_code'],'Review incomplete'))
                         job.update(error_code=code,message='Mimari hazır. '+explanation)
+                if quality_notes:
+                    job['message'] += f' {len(quality_notes)} grupta kaynakla doğrulanamayan alanlar ayıklandı; ayrıntılar işlem kaydında.'
             except Exception as exc:
                 code = getattr(exc, 'code', type(exc).__name__)
                 fallback=review_failure(exc)[1] if isinstance(exc,LLMError) else 'Analiz tamamlanamadı. Belgeyi ve model bağlantısını kontrol edip Belge aç ile yeniden deneyin.'
@@ -431,13 +472,16 @@ def create_app(data_dir=None, dist_dir=None):
                 job.update(status='cancelled' if code=='CANCELLED' else 'failed', error_code=code, message=message)
             finally:
                 if client is not None: record_transport(job,client.calls,persist=False)
+                job['can_resume_extraction'] = bool(pending_extraction(job))
+                if job['can_resume_extraction']:
+                    job['message'] += ' Analize kalan kaynak gruplarından devam edebilirsiniz.'
                 job['finished_at']=now()
                 job['active_section']=None
                 controls.pop(jid,None)
                 store.save_job(job)
                 cfg.pop('api_key', None)
         executor.submit(worker)
-        return job
+        return job_view(job)
 
     @api.post('/api/documents')
     async def upload_document(request: Request, name: str):
@@ -585,6 +629,7 @@ def create_app(data_dir=None, dist_dir=None):
         found = next((j for j in store.jobs() if j['id'] == jid), None)
         if found is None:
             raise KeyError('Analiz kaydı bulunamadı.')
+        found = {key: value for key, value in found.items() if key != 'source_path'}
         if download:
             return Response(json.dumps(found, ensure_ascii=False, indent=2), media_type='application/json', headers={'Content-Disposition':f'attachment; filename="review-{jid}.json"'})
         return found

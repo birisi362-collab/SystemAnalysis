@@ -79,13 +79,41 @@ py -3.12 -m venv .venv-workbench
 `"scoped_review": true` kullanabilirsiniz. Alan belirtilmemişse adında DeepSeek geçen modeller bölümlü çalışır.
 Düşünme seviyesini sunucunun desteklediği profil ayarı belirler.
 
-Belge açılırken en fazla on kaynak içeren gruplardan mimari çıkarılır. Değerlendirme her gruba
-ilgili şema öğelerini gönderir. Ortak arayüzler için ayrıca seçilmiş gruplar karşılaştırılır.
+Belge açılırken en fazla üç kaynak içeren gruplardan mimari çıkarılır. Bir grup çıktı sınırına
+takılırsa bölünür ve bekleyen grupların üst sınırı da küçülür. Kaynak alıntıları metne karşı
+doğrulanır. Geçerli bir mimari parçası kaydedildikten sonra süre dolarsa tamamlanan parça kısmi
+mimari olarak açılır. Eksik kaynaklar ve ayıklanan alanlar `run_record.json` içinde kaydedilir.
+Değerlendirme her gruba ilgili şema öğelerini gönderir. Ortak arayüzler için ayrıca seçilmiş gruplar karşılaştırılır.
 Kapsam bütün olası gereksinim çiftlerini içermez. Çıktı sınırına takılan yerel değerlendirme grubu
 en fazla iki düzey küçültülür. Tamamlanamayan işler değerlendirme ayrıntılarından yeniden denenebilir.
-Süre ayarı tüm işin toplam bütçesidir.
+Sohbet ve yeniden değerlendirme için süre ayarı, işin toplam bütçesidir.
 
 DeepSeek demosu için Model Ayarları’nda `YOUR-INTERNAL-DEEPSEEK-MODEL-ID` profilini seçip kurum içi
 model adını ve servis adresini girin. `profiles/internal_deepseek.json` düşünme seviyesini `low`,
-çağrı başına çıktı sınırını 8192, işin toplam süresini 1800 saniye olarak ayarlar. Profilde
-`thinking_token_budget` kullanılmaz. Sohbet akışı açıktır.
+çağrı başına çıktı tavanını 8192, ilk mimaride istek başına veri bekleme sınırını 600 saniye
+olarak ayarlar. İlk analiz için toplam süre sınırı varsayılan olarak kapalıdır. Model
+Ayarları’ndan ayrı bir toplam süre verilebilir; 0 değeri toplam sınırı kapatır. Profilde
+`thinking_token_budget` kullanılmaz. Sohbet ve JSON akışı açıktır. İç ağ geçidi yapılandırılmış
+yanıtları akışla kabul etmiyorsa profil JSON’unda `"stream_json": false` ile kapatabilirsiniz.
+`"temperature": null` parametreyi istekten çıkarır ve sunucu varsayılanını kullanır.
+
+İlk mimari için DeepSeek profilinde `"two_stage_extraction": true` ve
+`"adaptive_extraction": true` etkindir. Model `low` ile kısa bileşen ve bağlantı kayıtları
+üretir. Uygulama kurala uyan kayıtları yerelde JSON’a çevirir ve kaynak alıntılarını doğrular.
+Yerel dönüşüm başarısız olursa aynı notlar `reasoning_effort: none` ile modele biçimlendirilir.
+Yarım kalan düşünme metni şemaya aktarılmaz. Bu seçenek yalnızca bölümlü ilk çıkarımda çalışır. Tek çağrılı yolu
+kullanmak için profil JSON’unda `"two_stage_extraction": false` ayarlanabilir.
+
+Belge açma ekranında **İlk mimariden sonra ikinci tur değerlendirme yap** seçeneği
+`internal_deepseek` profilinde varsayılan olarak kapalıdır. Bu seçenek kapalıyken iş ilk şema
+oluştuğunda biter. Üç kaynak sınırı ilk mimari çıkarımına aittir. İkinci tur ve mevcut şemayı
+yeniden değerlendirme, on kaynaklı grupları kullanır.
+
+Kısa isterler üçe kadar gruplanır. Uzun isterlerle daha küçük gruplar kullanılır ve belge
+bölümleri ayrı tutulur. Çıktı tavanı 8192’nin üstüne ayarlanırsa ilk istek 8192 ile başlar.
+Görünür notların kesildiği grup seçilen yüksek tavanla bir kez daha denenir. Model bütçeyi
+görünür yanıt üretmeden tüketirse uygulama grubu böler.
+
+Kesinti veya süre aşımı sonrasında **İlk mimariye devam et** düğmesi, aynı belgenin tamamlanmış
+gruplarını ve kullanılabilir notlarını yükler. Devam işleminin çıktısı yeni bir çalışma olarak
+açılır. Kaynak belge değişmişse yeni analiz başlatılır.

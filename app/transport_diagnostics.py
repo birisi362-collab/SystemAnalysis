@@ -49,7 +49,7 @@ def safe_calls(calls):
         item = {k: deepcopy(call[k]) for k in CALL_FIELDS if k in call}
         settings = item.get('settings')
         if isinstance(settings, dict):
-            item['settings'] = {k: settings[k] for k in ('model', 'endpoint', 'timeout', 'json_mode', 'max_tokens', 'max_retries', 'temperature', 'include_reasoning', 'tls_verified', 'stream') if k in settings}
+            item['settings'] = {k: settings[k] for k in ('model', 'endpoint', 'timeout', 'json_mode', 'max_tokens', 'max_retries', 'temperature', 'include_reasoning', 'tls_verified', 'stream', 'extraction_stage', 'reasoning_effort') if k in settings}
         item['usage'] = safe_usage(item.get('usage'))
         result.append(item)
     return result

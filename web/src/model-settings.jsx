@@ -16,8 +16,16 @@ export function useModelSettings(profiles = []) {
               model: p.model || "",
               base_url: p.base_url || "",
               timeout: p.timeout || 600,
+              ...(Number.isSafeInteger(p.request_timeout) && {
+                request_timeout: p.request_timeout,
+              }),
+              ...(Number.isSafeInteger(p.analysis_timeout) && {
+                analysis_timeout: p.analysis_timeout,
+              }),
               max_tokens: p.max_tokens || 8192,
-              ...(typeof p.stream_chat === "boolean" && { stream_chat: p.stream_chat }),
+              ...(typeof p.stream_chat === "boolean" && {
+                stream_chat: p.stream_chat,
+              }),
             },
           ]),
         ),
@@ -50,6 +58,10 @@ export function useModelSettings(profiles = []) {
       model: p.model || "",
       base_url: p.base_url || "",
       timeout: p.timeout || 600,
+      ...(p.request_timeout != null && {
+        request_timeout: p.request_timeout,
+        analysis_timeout: p.analysis_timeout ?? 0,
+      }),
       max_tokens: p.max_tokens || 8192,
       stream_chat: p.stream_chat ?? false,
       ...config.overrides[id],
@@ -79,11 +91,18 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
         for (const [key, label] of [
           ["timeout", "Süre sınırı"],
           ["max_tokens", "Çıktı token sınırı"],
+          ...(draft.request_timeout != null
+            ? [
+                ["request_timeout", "İstek başına veri bekleme sınırı"],
+                ["analysis_timeout", "Toplam analiz süre sınırı"],
+              ]
+            : []),
         ]) {
-          if (!Number.isSafeInteger(draft[key]) || draft[key] < 1) {
+          const min = key === "analysis_timeout" ? 0 : 1;
+          if (!Number.isSafeInteger(draft[key]) || draft[key] < min) {
             const field = e.currentTarget.elements.namedItem(key);
             field.setCustomValidity(
-              `${label} için pozitif, tam bir sayı girin.`,
+              `${label} için en az ${min} olan bir tam sayı girin.`,
             );
             field.reportValidity();
             return;
@@ -141,7 +160,13 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
       </p>
       <details>
         <summary>Gelişmiş model ayarları</summary>
-        <Field label="Süre sınırı (saniye)">
+        <Field
+          label={
+            draft.request_timeout != null
+              ? "Sohbet ve yeniden değerlendirme süre sınırı (saniye)"
+              : "Süre sınırı (saniye)"
+          }
+        >
           <input
             key={`${profile}-timeout`}
             required
@@ -159,6 +184,34 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
             }}
           />
         </Field>
+        {draft.request_timeout != null &&
+          [
+            [
+              "request_timeout",
+              "İlk mimaride istek başına veri bekleme sınırı (saniye)",
+              1,
+            ],
+            [
+              "analysis_timeout",
+              "İlk mimaride toplam süre sınırı (0 = sınırsız)",
+              0,
+            ],
+          ].map(([key, label, min]) => (
+            <Field key={`${profile}-${key}`} label={label}>
+              <input
+                required
+                type="number"
+                name={key}
+                min={min}
+                step="1"
+                value={draft[key]}
+                onChange={(e) => {
+                  e.target.setCustomValidity("");
+                  set(key, e.target.value === "" ? "" : e.target.valueAsNumber);
+                }}
+              />
+            </Field>
+          ))}
         <Field label="Çıktı token sınırı">
           <input
             key={`${profile}-tokens`}
@@ -178,8 +231,8 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
           />
         </Field>
         <p className="micro">
-          Bu değer üretilen yanıtın tavanıdır. Gönderilen belge ve sohbet geçmişi
-          ayrıca modelin bağlam kapasitesine sığmalıdır.
+          Bu değer üretilen yanıtın tavanıdır. Gönderilen belge ve sohbet
+          geçmişi ayrıca modelin bağlam kapasitesine sığmalıdır.
         </p>
         <label className="check">
           <input

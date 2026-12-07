@@ -14,8 +14,16 @@ from .renderer import write_outputs
 from .review_runner import run_review, check_proposed_changes
 
 PROMPT_VERSION='v7.1'
+EXTRACTION_CHECKPOINT = 'extraction_checkpoint.json'
 
-def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=None):
+
+def read_extraction_checkpoint(path):
+    payload = json.loads(Path(path).read_text(encoding='utf-8'))
+    if not isinstance(payload, dict) or payload.get('version') != 1 or not isinstance(payload.get('pending'), list):
+        raise ValueError('Mimari çıkarım kaydı bu sürümde okunamıyor.')
+    return payload
+
+def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=None, resume_from=None):
     out=Path(output_dir);out.mkdir(parents=True,exist_ok=True)
     if any(out.iterdir()): raise ValueError('Output directory must be empty. Use a new run directory to avoid mixing results.')
     start=time.monotonic();exchanges=[]
@@ -28,11 +36,20 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
         (out/'run_record.json').write_text(json.dumps({'metadata':metadata,'exchanges':exchanges,'transport_calls':llm.calls},ensure_ascii=False,indent=2),encoding='utf-8')
     def note(s):
         if progress: progress(s)
-    def call(system,user):
+    def call(system,user, *, stage=None, retry=False, token_limit=None):
         record={'prompt_hash':prompt_hash(system,user),'system_prompt':system,'user_prompt':user}
         exchanges.append(record)
         try:
-            result=llm.extract_json(system,user);record['parsed']=result;return result
+            if stage:
+                record['extraction_stage'] = stage
+                if token_limit is None:
+                    result = llm.extract_stage(system, user, stage=stage, retry=retry)
+                else:
+                    result = llm.extract_stage(system, user, stage=stage, retry=retry, token_limit=token_limit)
+            else:
+                result = llm.extract_json(system, user)
+            record['parsed'] = result
+            return result
         except Exception as exc:
             record['error_code']=getattr(exc,'code',type(exc).__name__);raise
         finally: save()
@@ -47,15 +64,42 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
         if max_input_chars is not None and len(user)>max_input_chars: raise LLMError('INPUT_BUDGET','Document exceeds the configured character budget. The source was not truncated.')
         note(f'{len(entries)} kaynak kaydı. Mimari çıkarılıyor...')
         incomplete_groups = []
+        def save_architecture(architecture):
+            path = out/'architecture_pass1.json'
+            staged = path.with_suffix('.tmp')
+            staged.write_text(architecture.model_dump_json(indent=2), encoding='utf-8')
+            staged.replace(path)
         if getattr(llm, "scoped_review", False) is True:
             from .scoped_extraction import extract_groups
             metadata['incomplete_extraction_groups'] = incomplete_groups
-            arch = extract_groups(entries, call, note, incomplete_groups)
+            snapshot = read_extraction_checkpoint(resume_from) if resume_from else None
+            if snapshot and (snapshot.get('input_sha256') != metadata['input_sha256']
+                             or snapshot.get('catalog_sha256') != metadata['catalog_sha256']):
+                raise LLMError('RESUME_SOURCE_CHANGED', 'Kaynak belge değişti. Güncel belge için yeni analiz başlatın.')
+            staged_extraction = getattr(llm, "two_stage_extraction", False) is True
+            adaptive = getattr(llm, "adaptive_extraction", False) is True
+            metadata['extraction_prompt_version'] = 'scoped-v4' if adaptive else ('scoped-v3' if staged_extraction else 'scoped-v2')
+            metadata['extraction_quality_notes'] = snapshot.get('quality_notes', []) if snapshot else []
+
+            def save_state(state):
+                path = out/EXTRACTION_CHECKPOINT
+                staged_path = path.with_suffix('.tmp')
+                payload = dict(version=1, input_sha256=metadata['input_sha256'],
+                               catalog_sha256=metadata['catalog_sha256'], **state)
+                staged_path.write_text(json.dumps(payload, ensure_ascii=False), encoding='utf-8')
+                staged_path.replace(path)
+
+            arch = extract_groups(entries, call, note, incomplete_groups, checkpoint=save_architecture,
+                                  quality_notes=metadata['extraction_quality_notes'], staged=staged_extraction,
+                                  adaptive=adaptive, token_ceiling=getattr(llm, 'max_tokens', None),
+                                  resume=snapshot, save_state=save_state)
         else:
+            if resume_from:
+                raise LLMError('RESUME_PROFILE', 'Devam etmek için bölümlü çıkarımı destekleyen profili kullanın.')
             arch = ArchitectureModel.model_validate(call(EXTRACTION_SYSTEM_PROMPT,user))
         analysis=AnalysisResult();review_status='skipped'
         # Preserve pass 1 even if pass 2 fails.
-        (out/'architecture_pass1.json').write_text(arch.model_dump_json(indent=2),encoding='utf-8')
+        save_architecture(arch)
         if incomplete_groups:
             review_status = "partial"
         elif two_pass:

@@ -11,18 +11,22 @@ export function StartPanel({
   onClose,
   reevaluate = false,
   retryJob = null,
+  resumeJob = null,
   modelSettings,
   onModelSettings,
 }) {
   const [value, setValue] = useState({
       input_path: "",
-      two_pass: true,
       demo: false,
       ...(retryJob ? { retry_job_id: retryJob.id } : {}),
+      ...(resumeJob ? { resume_job_id: resumeJob.id } : {}),
     }),
     [filename, setFilename] = useState(""),
     [working, setWorking] = useState(false),
     [error, setError] = useState("");
+  const profile =
+    resumeJob?.profile || retryJob?.profile || modelSettings.profile;
+  const twoPass = value.two_pass ?? profile !== "internal_deepseek";
   const set = (k, v) => setValue((s) => ({ ...s, [k]: v }));
   const receive = async (file) => {
     if (!file) return;
@@ -66,14 +70,16 @@ export function StartPanel({
           ? retryJob
             ? "Geçerli sonuçlar korunacak; yalnızca eksik bölümler veya kullanılamayan sonuçların geldiği bölümler yeniden incelenecek. Tasarım değiştiyse yeni değerlendirme başlatın."
             : "Güncel tasarım parça parça incelenir ve bölümler arası ilişkiler ayrıca değerlendirilir. Düzenlemeleriniz çalışma alanında kalır."
-          : "Belgenizi seçin veya kaydedilmiş bir çalışmayı açın."}
+          : resumeJob
+            ? `${resumeJob.input_name} belgesinin tamamlanmamış grupları işlenecek.`
+            : "Belgenizi seçin veya kaydedilmiş bir çalışmayı açın."}
       </p>
       {error && (
         <div className="banner error" role="alert">
           {error}
         </div>
       )}
-      {!reevaluate && (
+      {!reevaluate && !resumeJob && (
         <>
           <label
             className="document-upload"
@@ -110,9 +116,8 @@ export function StartPanel({
               reevaluate ? `/projects/${project.id}/review` : "/analysis",
               {
                 ...value,
-                ...modelSettings.getSettings(
-                  retryJob?.profile || modelSettings.profile,
-                ),
+                ...(!reevaluate && { two_pass: twoPass }),
+                ...modelSettings.getSettings(profile),
               },
             );
             onJob(job);
@@ -126,8 +131,8 @@ export function StartPanel({
       >
         <Field label="Model profili">
           <select
-            value={retryJob?.profile || modelSettings.profile}
-            disabled={!!retryJob}
+            value={profile}
+            disabled={!!retryJob || !!resumeJob}
             onChange={(e) => modelSettings.select(e.target.value)}
           >
             {bootstrap.profiles.map((p) => (
@@ -138,9 +143,19 @@ export function StartPanel({
           </select>
         </Field>
         <Button onClick={onModelSettings}>Model Ayarları</Button>
+        {!reevaluate && !resumeJob && (
+          <label className="check">
+            <input
+              type="checkbox"
+              checked={twoPass}
+              onChange={(e) => set("two_pass", e.target.checked)}
+            />
+            İlk mimariden sonra ikinci tur değerlendirme yap
+          </label>
+        )}
         <details>
           <summary>Belge seçenekleri</summary>
-          {!reevaluate && (
+          {!reevaluate && !resumeJob && (
             <Field label="Yerel belge yolu">
               <input
                 value={value.input_path}
@@ -148,7 +163,7 @@ export function StartPanel({
               />
             </Field>
           )}
-          {!reevaluate && (
+          {!reevaluate && !resumeJob && (
             <label className="check">
               <input
                 type="checkbox"
@@ -164,13 +179,18 @@ export function StartPanel({
           className="primary"
           icon={working ? LoaderCircle : Play}
           disabled={
-            working || (!reevaluate && !value.input_path && !value.demo)
+            working ||
+            (!reevaluate && !resumeJob && !value.input_path && !value.demo)
           }
         >
-          {reevaluate ? "Yeni değerlendirme iste" : "Analizi başlat"}
+          {reevaluate
+            ? "Yeni değerlendirme iste"
+            : resumeJob
+              ? "Analize devam et"
+              : "Analizi başlat"}
         </Button>
       </form>
-      {!reevaluate && (
+      {!reevaluate && !resumeJob && (
         <>
           <h3>Kaydedilmiş çalışmalar</h3>
           {bootstrap.projects.map((p) => (
