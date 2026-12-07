@@ -177,6 +177,8 @@ def assistant_failure(exc):
         'QUOTE_MISMATCH': 'Asistan yanıtındaki alıntı TİD metniyle eşleşmedi. Yanıt ve değişiklik önerisi kullanılmadı.',
         'ASSISTANT_COMMAND': 'Asistan bu işlemde desteklenmeyen bir değişiklik önerdi. Öneri kullanılmadı.',
         'TRUNCATED': 'Asistan yanıtı çıktı sınırında kesildi. Model Ayarları alanından çıktı sınırını artırın veya daha dar bir soru sorun.',
+        'REASONING_EXHAUSTED': 'Model çıktı sınırına ulaştı ve görünür yanıt üretmedi. Sunucuda düşünme bütçesi veya doğrudan yanıt veren bir model profili kullanın.',
+        'STREAM_INTERRUPTED': 'Model yanıt akışı tamamlanmadan bağlantı kapandı. İstek ayrıntılarında akışın hangi aşamaya kadar ulaştığını inceleyin.',
         'EMPTY_CONTENT': 'Model sohbet için görünür bir yanıt döndürmedi. Yalnızca düşünme içeriği veya boş çıktı kullanılmadı.',
         'CANCELLED': 'Asistan yanıtı durduruldu.',
         'TIME_BUDGET': 'Asistan yanıtı için toplam süre doldu.',

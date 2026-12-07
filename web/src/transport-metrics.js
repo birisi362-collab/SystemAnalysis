@@ -19,6 +19,7 @@ export const callPhase = (phase) =>
     starting_worker: "Bağlantı işlemi başlatılıyor",
     waiting_response: "HTTP yanıtı bekleniyor",
     reading_response: "HTTP başlıkları geldi, yanıt gövdesi bekleniyor",
+    reading_stream: "Model yanıt akışı okunuyor",
     response_received: "HTTP yanıtı alındı",
     parsing_response: "Model yanıtı işleniyor",
     retry_wait: "Yeniden deneme bekleniyor",

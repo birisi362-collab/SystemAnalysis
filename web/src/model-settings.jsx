@@ -17,6 +17,7 @@ export function useModelSettings(profiles = []) {
               base_url: p.base_url || "",
               timeout: p.timeout || 600,
               max_tokens: p.max_tokens || 8192,
+              ...(typeof p.stream_chat === "boolean" && { stream_chat: p.stream_chat }),
             },
           ]),
         ),
@@ -50,6 +51,7 @@ export function useModelSettings(profiles = []) {
       base_url: p.base_url || "",
       timeout: p.timeout || 600,
       max_tokens: p.max_tokens || 8192,
+      stream_chat: p.stream_chat ?? false,
       ...config.overrides[id],
     };
   };
@@ -179,6 +181,14 @@ export function ModelSettings({ profiles, modelSettings, onClose }) {
           Bu değer üretilen yanıtın tavanıdır. Gönderilen belge ve sohbet geçmişi
           ayrıca modelin bağlam kapasitesine sığmalıdır.
         </p>
+        <label className="check">
+          <input
+            type="checkbox"
+            checked={draft.stream_chat}
+            onChange={(e) => set("stream_chat", e.target.checked)}
+          />
+          Sohbet yanıtını akışla al (SSE)
+        </label>
       </details>
       <div className="engineering-actions">
         <Button type="submit" className="primary">

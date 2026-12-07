@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 import requests
 from urllib3.exceptions import ReadTimeoutError
 from .assistant_response import AssistantFormatError, chat_answer, parse_assistant_content
+from .chat_stream import collect_chat
 from .transport_diagnostics import safe_calls, safe_usage, redact_text, progress_snapshot
 
 class LLMError(RuntimeError):
@@ -25,7 +26,8 @@ class LLMClient:
                  extra_headers=None, ca_bundle=None, verify_ssl=True, max_tokens=8192,
                  include_reasoning=None, chat_completions_path='/chat/completions',
                  chat_completions_url=None, max_retries=1, isolate=False, cancel_event=None, deadline=None,
-                 response_kind='json', on_progress=None, **kwargs):
+                 response_kind='json', on_progress=None, stream_chat=False, stream_include_usage=True,
+                 chat_template_kwargs=None, thinking_token_budget=None, reasoning_effort=None, **kwargs):
         self.base_url=base_url.strip().rstrip('/'); self.api_key=api_key.strip(); self.model=model.strip()
         self.timeout=timeout; self.json_mode=json_mode; self.max_tokens=max_tokens
         self.extra_headers={k:v for k,v in (extra_headers or {}).items() if v}
@@ -34,6 +36,12 @@ class LLMClient:
         self.max_retries=max_retries; self.calls=[]
         self.isolate=isolate; self.cancel_event=cancel_event; self.deadline=deadline
         self.response_kind=response_kind
+        self.stream_chat=stream_chat and response_kind == 'chat_text'
+        self.stream_include_usage=stream_include_usage
+        self.thinking_options={key: value for key, value in (
+            ('chat_template_kwargs', chat_template_kwargs), ('thinking_token_budget', thinking_token_budget),
+            ('reasoning_effort', reasoning_effort),
+        ) if value is not None}
         self.on_progress=on_progress
         self.session=requests.Session()
 
@@ -53,7 +61,7 @@ class LLMClient:
         return dict(model=self.model, endpoint=urlunsplit((url.scheme,host,url.path,'','')),
                     timeout=self.timeout, json_mode=self.json_mode, max_tokens=self.max_tokens,
                     max_retries=self.max_retries, temperature=0, include_reasoning=self.include_reasoning,
-                    tls_verified=self.verify_ssl)
+                    tls_verified=self.verify_ssl, stream=self.stream_chat)
 
     def _notify(self):
         if self.on_progress:
@@ -67,7 +75,10 @@ class LLMClient:
         if self.isolate:
             return self._isolated_json(system_prompt,user_prompt)
         payload=dict(model=self.model,temperature=0,max_tokens=self.max_tokens,
-                     messages=[dict(role='system',content=system_prompt),dict(role='user',content=user_prompt)],stream=False)
+                     messages=[dict(role='system',content=system_prompt),dict(role='user',content=user_prompt)],stream=self.stream_chat)
+        payload.update(self.thinking_options)
+        if self.stream_chat and self.stream_include_usage:
+            payload['stream_options'] = {'include_usage': True}
         if self.json_mode and self.response_kind != 'chat_text':
             payload['response_format'] = {'type':'json_object'}
         if self.include_reasoning is not None: payload['reasoning']={'enabled':self.include_reasoning}
@@ -92,7 +103,7 @@ class LLMClient:
             self._notify()
             response = None
             try:
-                # Read HTTP headers separately; the provider still receives stream=false.
+                # Return after HTTP headers in both transport modes.
                 response=self.session.post(self.chat_url,headers=headers,json=payload,timeout=self.timeout,
                                            verify=self.verify,stream=True)
                 record.update(http_status=response.status_code, header_seconds=round(time.monotonic()-start,3),
@@ -102,8 +113,19 @@ class LLMClient:
                     if isinstance(value,str) and value:
                         record['request_id']=redact_text(value,secrets,200);break
                 self._notify()
-                try: data=response.json()
-                except ValueError: data=None
+                event_stream = self.stream_chat and response.ok and 'text/event-stream' in response.headers.get('Content-Type', '').lower()
+                if event_stream:
+                    record['phase'] = 'reading_stream'
+                    self._notify()
+                    try:
+                        data = collect_chat(response, record, start, self._notify, secrets)
+                    except (ValueError, AttributeError, TypeError) as exc:
+                        raise LLMError('RESPONSE_FORMAT', 'Malformed chat completion event stream.') from exc
+                    if data is None:
+                        raise LLMError('STREAM_INTERRUPTED', 'The event stream ended before the final completion.')
+                else:
+                    try: data=response.json()
+                    except ValueError: data=None
                 record.update(http_seconds=round(time.monotonic()-start,3), phase='response_received')
                 # Error responses may carry usage, model and provider codes too.
                 if isinstance(data,dict):
@@ -154,8 +176,20 @@ class LLMClient:
                 message=choice.get('message') or {}
                 if not isinstance(message, dict):
                     raise LLMError('RESPONSE_FORMAT', 'Provider returned an invalid completion message.')
-                record['response']={'content':message.get('content'),'tool_calls':message.get('tool_calls')}
                 truncated = choice.get('finish_reason') == 'length'
+                usage = record.get('usage') or {}
+                reasoning = (usage.get('completion_tokens_details') or {}).get('reasoning_tokens')
+                completion = usage.get('completion_tokens', 0)
+                content = message.get('content')
+                text = content.strip() if isinstance(content, str) else content
+                only_hidden_text = isinstance(text, str) and text.startswith('<think>') and not text.partition('</think>')[2].strip()
+                if truncated and (not text or only_hidden_text) and (
+                    only_hidden_text or message.get('reasoning') or message.get('reasoning_content')
+                    or 'first_reasoning_seconds' in record or (reasoning and reasoning >= completion > 0)
+                ):
+                    raise LLMError('REASONING_EXHAUSTED', 'The model reached the token limit before producing a visible answer.')
+                if self.response_kind != 'chat_text':
+                    record['response']={'content':content,'tool_calls':message.get('tool_calls')}
                 if truncated and self.response_kind != 'chat_text':
                     raise LLMError('TRUNCATED','Output token limit reached; increase max_tokens or reduce document size.')
                 if self.response_kind == 'chat_text':
@@ -219,7 +253,8 @@ class LLMClient:
                     max_tokens=self.max_tokens,json_mode=self.json_mode,extra_headers=self.extra_headers,
                     ca_bundle=self.ca_bundle,verify_ssl=self.verify_ssl,include_reasoning=self.include_reasoning,
                     chat_completions_path=self.chat_completions_path,chat_completions_url=self.chat_completions_url,max_retries=self.max_retries,
-                    response_kind=self.response_kind)
+                    response_kind=self.response_kind,stream_chat=self.stream_chat,
+                    stream_include_usage=self.stream_include_usage,**self.thinking_options)
         payload=json.dumps(dict(settings=config,system=system,user=user),ensure_ascii=True)
         env=os.environ.copy()
         # Use the base executable directly so terminating a Windows venv redirector cannot leave its child running.

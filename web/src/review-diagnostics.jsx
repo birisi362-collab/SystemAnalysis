@@ -49,6 +49,20 @@ function TransportCall({ call, index }) {
           saniye
         </p>
       )}
+      {call.settings?.stream && (
+        <>
+          <p>Yanıt akışı istendi (SSE).</p>
+          {[
+            ["first_event_seconds", "İlk akış olayı"],
+            ["first_reasoning_seconds", "İlk düşünme parçası"],
+            ["first_content_seconds", "İlk görünür yanıt"],
+          ].map(([key, label]) => (
+            <p key={key}>
+              {label}: {Number.isFinite(call[key]) ? `${format(call[key])} saniye` : "Alınmadı"}
+            </p>
+          ))}
+        </>
+      )}
       {call.retry_delay_seconds !== undefined && (
         <p>
           Yeniden deneme beklemesi: {format(call.retry_delay_seconds)} saniye
@@ -60,11 +74,8 @@ function TransportCall({ call, index }) {
           {call.transport_message}
         </pre>
       )}
-      {(call.error_code || call.finish_reason) && (
-        <p>
-          Uygulama kodu / bitiş nedeni: {call.error_code || call.finish_reason}
-        </p>
-      )}
+      {call.error_code && <p>Uygulama kodu: {call.error_code}</p>}
+      {call.finish_reason && <p>Model bitiş nedeni: {call.finish_reason}</p>}
       {call.provider_code !== undefined && (
         <p>Sağlayıcı hata kodu: {call.provider_code}</p>
       )}

@@ -19,17 +19,28 @@ class ModelIsolationTests(unittest.TestCase):
                 self.received = json.loads(request_body)
                 self.request_started.set()
                 time.sleep(self.delay)
-                data=json.dumps(self.payload if self.payload is not None else {'choices':[{'finish_reason':'stop','message':{'content':self.content}}],'usage':{'completion_tokens':5}}).encode()
+                if self.events is None:
+                    frames = [json.dumps(self.payload if self.payload is not None else {'choices':[{'finish_reason':'stop','message':{'content':self.content}}],'usage':{'completion_tokens':5}}).encode()]
+                else:
+                    frames = [b'data: ' + (json.dumps(e).encode() if isinstance(e, dict) else e) + b'\n\n' for e in self.events]
                 try:
-                    handler.send_response(self.http_status);handler.send_header('Content-Length',str(len(data)))
+                    handler.send_response(self.http_status)
+                    handler.send_header('Content-Length', str(sum(map(len, frames))))
+                    if self.events is not None:
+                        handler.send_header('Content-Type', 'text/event-stream')
                     handler.send_header('X-Request-ID','local-request-42');handler.send_header('Retry-After','0')
                     handler.end_headers()
                     time.sleep(self.body_delay)
-                    handler.wfile.write(data)
+                    for frame in frames:
+                        handler.wfile.write(frame)
+                        handler.wfile.flush()
+                        time.sleep(self.frame_delay)
                 except (BrokenPipeError,ConnectionResetError,ConnectionAbortedError): pass
             def log_message(self,*args): pass
         self.delay=0
         self.body_delay=0
+        self.events=None
+        self.frame_delay=0
         self.content='{"findings":[]}'
         self.payload=None
         self.http_status=200
@@ -119,6 +130,66 @@ class ModelIsolationTests(unittest.TestCase):
         self.assertEqual(client.calls[-1]['http_status'], 504)
         self.assertEqual(client.calls[-1]['failure_stage'], 'response_received')
 
+    def test_stream_keeps_content_and_usage_separate_from_reasoning(self):
+        self.events = [
+            {'choices': [{'delta': {'reasoning_content': 'PRIVATE_REASONING'}}]},
+            {'choices': [{'delta': {'content': '<thi'}}]},
+            {'choices': [{'delta': {'content': 'nk>PRIVATE_INLINE</thi'}}]},
+            {'choices': [{'delta': {'content': 'nk>Yanıt burada.'}, 'finish_reason': 'stop'}]},
+            {'choices': [], 'usage': {'prompt_tokens': 27, 'completion_tokens': 14,
+                                      'completion_tokens_details': {'reasoning_tokens': 10}}}, b'[DONE]',
+        ]
+        client = LLMClient(self.url, isolate=True, timeout=5, response_kind='chat_text', stream_chat=True,
+                           chat_template_kwargs={'enable_thinking': False}, thinking_token_budget=1024)
+        self.assertEqual(client.extract_json('system', 'full document')['answer'], 'Yanıt burada.')
+        self.assertTrue(self.received['stream'])
+        self.assertTrue(self.received['stream_options']['include_usage'])
+        self.assertEqual(self.received['chat_template_kwargs'], {'enable_thinking': False})
+        self.assertEqual(self.received['thinking_token_budget'], 1024)
+        call = client.calls[-1]
+        self.assertEqual(call['usage']['completion_tokens_details']['reasoning_tokens'], 10)
+        self.assertIn('first_reasoning_seconds', call)
+        self.assertIn('first_content_seconds', call)
+        self.assertNotIn('PRIVATE_REASONING', json.dumps(client.calls))
+        self.assertNotIn('PRIVATE_INLINE', json.dumps(client.calls))
+
+    def test_reasoning_budget_failure_is_reported_in_both_transport_modes(self):
+        self.payload = {'choices': [{'message': {'reasoning': 'PRIVATE', 'content': None}, 'finish_reason': 'length'}]}
+        for stream_chat in (False, True):
+            with self.subTest(stream_chat=stream_chat):
+                if stream_chat:
+                    self.events = [{'choices': [{'delta': {'reasoning': 'PRIVATE'}}]},
+                                   {'choices': [{'delta': {}, 'finish_reason': 'length'}]}, b'[DONE]']
+                client = LLMClient(self.url, isolate=True, timeout=5, response_kind='chat_text', stream_chat=stream_chat)
+                with self.assertRaises(LLMError) as caught:
+                    client.extract_json('system', 'full document')
+                call = client.calls[-1]
+                self.assertEqual(caught.exception.code, 'REASONING_EXHAUSTED')
+                self.assertEqual(call['finish_reason'], 'length')
+                self.assertNotIn('first_content_seconds', call)
+                self.assertNotIn('PRIVATE', json.dumps(client.calls))
+
+    def test_stream_ending_without_finish_reason_is_reported_as_interrupted(self):
+        self.events = [{'choices': [{'delta': {'reasoning': 'PRIVATE'}}]}]
+        client = LLMClient(self.url, isolate=True, timeout=5, response_kind='chat_text', stream_chat=True)
+        with self.assertRaises(LLMError) as caught:
+            client.extract_json('system', 'full document')
+        self.assertEqual(caught.exception.code, 'STREAM_INTERRUPTED')
+        self.assertIn('first_event_seconds', client.calls[-1])
+
+    def test_stream_progress_survives_deadline_during_reasoning(self):
+        self.events = [{'choices': [{'delta': {'reasoning': 'x'}}]},
+                       {'choices': [{'delta': {'content': 'Yanıt'}, 'finish_reason': 'stop'}]}]
+        self.frame_delay = 2
+        client = LLMClient(self.url, isolate=True, timeout=5, deadline=time.monotonic()+1.5,
+                           response_kind='chat_text', stream_chat=True)
+        with self.assertRaises(LLMError) as caught:
+            client.extract_json('system', 'full document')
+        self.assertEqual(caught.exception.code, 'TIME_BUDGET')
+        self.assertIn('first_reasoning_seconds', client.calls[-1])
+        self.assertNotIn('first_content_seconds', client.calls[-1])
+        self.assertIsNone(client.calls[-1]['usage'])
+
     def test_error_telemetry_and_usage_survive_worker_boundary(self):
         self.http_status=503
         self.payload={'error':{'code':'20.01','message':'internal engine busy'},'usage':{'prompt_tokens':89}}
@@ -145,6 +216,22 @@ class ModelIsolationApiTests(unittest.TestCase):
         response=self.client.post(f"/api/projects/{self.p['id']}/review",json=dict(base_url=self.url,model='fixture',api_key='TEST_SECRET',timeout=10),headers=self.headers)
         self.assertEqual(response.status_code,200,response.text)
         return response.json()['id']
+
+    def test_internal_profile_stream_option_reaches_the_assistant_job(self):
+        self.events = [{'choices': [{'delta': {'content': 'Merhaba.'}, 'finish_reason': 'stop'}]}, b'[DONE]']
+        uri = f"/api/projects/{self.p['id']}/assistant"
+        response = self.client.post(uri, headers=self.headers, json={
+            'version': self.p['version'], 'message': 'Kısaca açıkla.', 'profile': 'internal_example',
+            'model': 'fixture', 'base_url': self.url, 'stream_chat': True,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        job = self.wait_job(response.json()['id'])
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertTrue(self.received['stream'])
+        diagnostics = self.client.get(f"/api/jobs/{job['id']}/diagnostics").json()
+        self.assertIn('first_content_seconds', diagnostics['transport_calls'][0])
+        conversation = self.client.get(f"/api/projects/{self.p['id']}/conversation").json()
+        self.assertEqual(conversation[-1]['result']['answer'], 'Merhaba.')
 
     def wait_job(self,jid):
         end=time.monotonic()+5

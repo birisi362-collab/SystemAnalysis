@@ -78,6 +78,7 @@ class AnalysisBody(BaseModel):
     two_pass: bool = True
     timeout: int = Field(default=600, ge=1, le=MAX_SAFE_INTEGER)
     max_tokens: int = Field(default=8192, ge=1, le=MAX_SAFE_INTEGER)
+    stream_chat: bool | None = None
     base_url: str | None = None
     model: str | None = None
     api_key: str | None = None
@@ -112,6 +113,7 @@ def review_failure(exc):
         'ACCESS_DENIED':'Hesabınızın seçilen modele erişimi yok. Model erişimini kontrol edin veya başka profil seçin.',
         'ENDPOINT_OR_MODEL':'Model veya servis adresi bulunamadı. Profildeki model adını ve adresi kontrol edin.',
         'TRUNCATED':'Model yanıtı çıktı sınırına ulaştığı için yarıda kesildi. Model Ayarları alanında çıktı token sınırını artırın.',
+        'REASONING_EXHAUSTED':'Model çıktı sınırına ulaştı ve görünür yanıt üretmedi. Sunucuda düşünme bütçesi veya doğrudan yanıt veren bir model profili kullanın.',
         'TIMEOUT':'Model incelemesi süre sınırını aştı. Model Ayarları alanında süreyi artırıp yeniden deneyin.',
         'TIME_BUDGET':'Toplam değerlendirme süresi doldu. Tamamlanan sonuçlar saklandı; eksik bölümleri yeniden deneyebilirsiniz.',
         'CANCELLED':'Değerlendirme durduruldu. Tamamlanan sonuçlar ve kalan bölümler saklandı.',
@@ -218,7 +220,7 @@ def create_app(data_dir=None, dist_dir=None):
         result = []
         for path in sorted((ROOT/'profiles').glob('*.json')):
             cfg = load_settings(path)
-            result.append(dict(id=path.stem, model=cfg.get('model', ''), base_url=cfg.get('base_url', ''), has_key=bool(cfg.get('api_key')), timeout=cfg.get('timeout', 600), max_tokens=cfg.get('max_tokens', 8192)))
+            result.append(dict(id=path.stem, model=cfg.get('model', ''), base_url=cfg.get('base_url', ''), has_key=bool(cfg.get('api_key')), timeout=cfg.get('timeout', 600), max_tokens=cfg.get('max_tokens', 8192), stream_chat=cfg.get('stream_chat', False)))
         return result
 
     @api.get('/api/bootstrap')
@@ -288,6 +290,8 @@ def create_app(data_dir=None, dist_dir=None):
         prompt = assistant_prompt(effective, body.message, body.mode, store.conversation(pid), body.selection, body.pending_commands)
         cfg = load_settings(ROOT/f'profiles/{body.profile}.json')
         cfg.update(timeout=body.timeout, max_tokens=body.max_tokens)
+        if body.stream_chat is not None:
+            cfg['stream_chat'] = body.stream_chat
         for key in ('base_url','model','api_key'):
             if getattr(body,key): cfg[key] = getattr(body,key)
         if 'YOUR-' in cfg.get('model', '') or 'YOUR-' in cfg.get('base_url', ''):

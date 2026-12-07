@@ -11,6 +11,7 @@ CALL_FIELDS = ('attempt', 'settings', 'started_at', 'phase', 'failure_stage', 's
                'http_status', 'header_seconds', 'http_seconds', 'request_id', 'provider_code', 'provider_type',
                'provider_message', 'error_code', 'finish_reason', 'served_model', 'provider',
                'input_chars', 'system_chars', 'user_chars', 'input_utf8_bytes', 'usage',
+               'first_event_seconds', 'first_reasoning_seconds', 'first_content_seconds',
                'exception_type', 'transport_message', 'retry_delay_seconds')
 
 
@@ -48,7 +49,7 @@ def safe_calls(calls):
         item = {k: deepcopy(call[k]) for k in CALL_FIELDS if k in call}
         settings = item.get('settings')
         if isinstance(settings, dict):
-            item['settings'] = {k: settings[k] for k in ('model', 'endpoint', 'timeout', 'json_mode', 'max_tokens', 'max_retries', 'temperature', 'include_reasoning', 'tls_verified') if k in settings}
+            item['settings'] = {k: settings[k] for k in ('model', 'endpoint', 'timeout', 'json_mode', 'max_tokens', 'max_retries', 'temperature', 'include_reasoning', 'tls_verified', 'stream') if k in settings}
         item['usage'] = safe_usage(item.get('usage'))
         result.append(item)
     return result
