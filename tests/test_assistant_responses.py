@@ -1,6 +1,5 @@
 """Real response decoding and bounded recovery, independent of a live provider."""
 import json
-import threading
 import unittest
 from unittest.mock import Mock, patch
 
@@ -15,25 +14,44 @@ class AssistantResponseTests(unittest.TestCase):
                         'original': {'source_catalog': []}}
         self.client = LLMClient('https://example.test/v1', api_key='TEST_SECRET',
                                 model='fixture', response_kind='assistant')
-        self.diagnostics = []
 
     def response(self, content, finish='stop'):
         response = Mock(status_code=200, ok=True, headers={})
         response.json.return_value = {'choices': [{'message': {'content': content}, 'finish_reason': finish}]}
         return response
 
-    def run_reply(self, **kwargs):
-        return run_assistant(self.client, 'USER REQUEST\nTasarımı açıkla.', self.project,
-                             'chat', self.diagnostics, **kwargs)
+    def run_reply(self, mode='proposal'):
+        self.client.response_kind = 'chat_text' if mode == 'chat' else 'assistant'
+        return run_assistant(self.client, 'USER REQUEST\nTasarımı açıkla.', self.project, mode)
 
-    def test_plain_chat_is_visible_but_never_becomes_an_edit(self):
-        with patch.object(self.client.session, 'post', return_value=self.response('Merhaba, hangi bağlantıyı inceleyelim?')) as post:
-            result = self.run_reply()
-        self.assertEqual(result['answer'], 'Merhaba, hangi bağlantıyı inceleyelim?')
-        self.assertEqual(result['commands'], [])
-        self.assertEqual(result['citations'], [])
-        self.assertIn('düz metin', result['response_notice'])
+    def test_chat_keeps_punctuation_and_uses_one_plain_text_request(self):
+        content = 'Bağlam [1, 2] ve {X} için **TID-01** maddesine bakın.'
+        self.client.json_mode = True
+        with patch.object(self.client.session, 'post', return_value=self.response(content)) as post:
+            result = self.run_reply('chat')
+        self.assertEqual(result, {'answer': content, 'commands': [], 'citations': []})
         self.assertEqual(post.call_count, 1)
+        payload = post.call_args.kwargs['json']
+        self.assertNotIn('response_format', payload)
+        self.assertNotIn('upsert_source', payload['messages'][0]['content'])
+
+    def test_chat_recovers_text_from_broken_envelope_and_ignores_commands(self):
+        for content in (
+            '{"answer":"Tasarımı açıklıyorum.","commands":[',
+            '{"commands":[{"action":"delete_source","id":"G-01"}],"answer":"Tasarımı açıklıyorum."}',
+        ):
+            with self.subTest(content=content), patch.object(self.client.session, 'post', return_value=self.response(content)) as post:
+                result = self.run_reply('chat')
+                self.assertEqual(result, {'answer': 'Tasarımı açıklıyorum.', 'commands': [], 'citations': []})
+                post.assert_called_once()
+
+    def test_chat_displays_partial_text_without_retrying(self):
+        with patch.object(self.client.session, 'post',
+                          return_value=self.response('<think>hidden</think>İlk bölüm.', finish='length')) as post:
+            result = self.run_reply('chat')
+        self.assertEqual(result['answer'], 'İlk bölüm.')
+        self.assertIn('çıktı sınırına', result['response_notice'])
+        post.assert_called_once()
 
     def test_json_envelopes_preserve_command_payload_exactly(self):
         raw = {'answer': 'Öneriyi inceleyin.', 'commands': [{'action': 'delete_source', 'id': 'G-01', 'value': {}}]}
@@ -76,28 +94,14 @@ class AssistantResponseTests(unittest.TestCase):
                 parse_assistant_content(text)
             self.assertEqual(caught.exception.code, 'EMPTY_CONTENT')
 
-    def test_invalid_json_and_wrong_schema_get_one_format_correction(self):
+    def test_invalid_proposals_fail_after_one_attempt(self):
         for bad in ('{"answer":', '{"findings":[]}', '{"answer":"   "}'):
             with self.subTest(bad=bad):
-                self.diagnostics.clear()
-                with patch.object(self.client.session, 'post', side_effect=[
-                        self.response(bad), self.response('{"answer":"Geçerli yanıt","commands":[],"citations":[]}')]) as post:
-                    result = self.run_reply()
-                self.assertEqual(result['answer'], 'Geçerli yanıt')
-                self.assertEqual(post.call_count, 2)
-                messages = post.call_args.kwargs['json']['messages']
-                self.assertIn('FORMAT CORRECTION', messages[1]['content'])
-                self.assertIn('Tasarımı açıkla.', messages[1]['content'])
-                self.assertNotIn('TEST_SECRET', json.dumps(self.diagnostics))
-
-    def test_two_invalid_replies_stop_with_assistant_specific_error(self):
-        with patch.object(self.client.session, 'post', return_value=self.response('{"findings":[]}')) as post:
-            with self.assertRaises(LLMError) as caught:
-                self.run_reply()
-        self.assertEqual(caught.exception.code, 'ASSISTANT_FORMAT')
-        self.assertEqual(post.call_count, 2)
-        self.assertEqual(len(self.diagnostics), 2)
-        self.assertIn({'field': 'answer', 'type': 'missing'}, self.diagnostics[0]['fields'])
+                with patch.object(self.client.session, 'post', return_value=self.response(bad)) as post:
+                    with self.assertRaises(LLMError) as caught:
+                        self.run_reply()
+                self.assertEqual(caught.exception.code, 'ASSISTANT_FORMAT')
+                post.assert_called_once()
 
     def test_bad_quote_is_not_silently_dropped_or_format_retried(self):
         raw = {'answer': 'Belgede yazıyor.', 'citations': [{'source_id': 'G-01', 'quote': 'Uydurma'}]}
@@ -116,29 +120,6 @@ class AssistantResponseTests(unittest.TestCase):
                     self.run_reply()
                 self.assertEqual(caught.exception.code, code)
                 self.assertEqual(post.call_count, 1)
-
-    def test_cancel_between_attempts_prevents_another_model_call(self):
-        cancel = threading.Event()
-        def response(*args, **kwargs):
-            cancel.set()
-            return self.response('{"answer":')
-        with patch.object(self.client.session, 'post', side_effect=response) as post:
-            with self.assertRaises(LLMError) as caught:
-                self.run_reply(cancel_event=cancel)
-        self.assertEqual(caught.exception.code, 'CANCELLED')
-        self.assertEqual(post.call_count, 1)
-
-    def test_expired_total_budget_prevents_another_model_call(self):
-        with patch('app.workspace_assistant.time.monotonic', side_effect=[10, 12]), \
-                patch.object(self.client.session, 'post', return_value=self.response('{"answer":')) as post:
-            # llm_client shares the time module, so mock its transport clock separately.
-            with patch.object(self.client, 'extract_json', side_effect=LLMError('INVALID_JSON', 'bad')) as extract:
-                with self.assertRaises(LLMError) as caught:
-                    self.run_reply(deadline=11)
-        self.assertEqual(caught.exception.code, 'TIME_BUDGET')
-        self.assertEqual(extract.call_count, 1)
-        post.assert_not_called()
-
 
 if __name__ == '__main__':
     unittest.main()

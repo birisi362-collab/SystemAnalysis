@@ -20,5 +20,9 @@ test("assistant and history use assumption text while keeping internal identitie
     readableText("Yeni öneri ASM_ab123cd4", project),
     "Yeni öneri Varsayım",
   );
+  assert.equal(
+    readableText("G-01 / ASM-5c0c02dac9e3", project, { assumptionsOnly: true }),
+    "G-01 / Güç kaynağı yedeklidir.",
+  );
   assert.equal(project.state.assumption_records[0].id, "ASM-5c0c02dac9e3");
 });

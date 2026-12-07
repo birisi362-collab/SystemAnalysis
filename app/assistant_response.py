@@ -9,12 +9,11 @@ class AssistantFormatError(ValueError):
         self.code = code
 
 
-TEXT_NOTICE = 'Asistan düz metin yanıt verdi; bu yanıtta uygulanabilir değişiklik paketi bulunmuyor.'
 JSON_START = re.compile(r'\{|\[(?=\s*(?:[\[{"\]]|true\b|false\b|null\b|-?\d))')
 
 
-def parse_assistant_content(content):
-    """Accept text or one complete JSON object; never guess or repair commands locally."""
+def visible_text(content):
+    """Remove private reasoning and require a visible final answer."""
     text = content.strip().lstrip('\ufeff').strip()
     # Some reasoning models put a complete thinking block before their final answer.
     # An unfinished block must never become a visible answer or a proposed edit.
@@ -27,6 +26,43 @@ def parse_assistant_content(content):
         raise AssistantFormatError('No final assistant answer.', 'EMPTY_CONTENT')
     if '<think>' in text or '</think>' in text:
         raise AssistantFormatError('Unexpected reasoning block in final answer.')
+
+    return text
+
+
+def chat_answer(content):
+    """Keep prose as written. If a provider wraps it, read only the answer field."""
+    text = visible_text(content)
+    candidate = text
+    fenced = re.fullmatch(r'```(?:json)?[ \t]*\r?\n(.*?)```', text, re.S | re.I)
+    if fenced:
+        candidate = fenced[1].strip()
+    if candidate.startswith('{'):
+        # Some providers still wrap prose in JSON. Recover only a complete
+        # answer string; a partial or malformed change list has no effect.
+        field = re.match(r'\{\s*"answer"\s*:\s*', candidate)
+        if field:
+            try:
+                value, _ = json.JSONDecoder().raw_decode(candidate, field.end())
+            except ValueError:
+                pass
+            else:
+                if isinstance(value, str):
+                    return visible_text(value)
+        try:
+            decoded = json.loads(candidate)
+        except ValueError:
+            decoded = None
+        if isinstance(decoded, dict) and isinstance(decoded.get('answer'), str):
+            return visible_text(decoded['answer'])
+        if field or re.match(r'\{\s*"(?:commands|citations|findings)"\s*:', candidate):
+            raise AssistantFormatError('No readable chat answer in the provider envelope.', 'EMPTY_CONTENT')
+    return text
+
+
+def parse_assistant_content(content):
+    """Accept prose or one complete proposal object."""
+    text = visible_text(content)
 
     try:
         value = json.loads(text)

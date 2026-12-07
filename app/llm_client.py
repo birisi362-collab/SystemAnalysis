@@ -11,7 +11,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 import requests
-from .assistant_response import AssistantFormatError, parse_assistant_content
+from .assistant_response import AssistantFormatError, chat_answer, parse_assistant_content
 from .transport_diagnostics import safe_calls, safe_usage, redact_text, progress_snapshot
 
 class LLMError(RuntimeError):
@@ -67,7 +67,8 @@ class LLMClient:
             return self._isolated_json(system_prompt,user_prompt)
         payload=dict(model=self.model,temperature=0,max_tokens=self.max_tokens,
                      messages=[dict(role='system',content=system_prompt),dict(role='user',content=user_prompt)],stream=False)
-        if self.json_mode: payload['response_format']={'type':'json_object'}
+        if self.json_mode and self.response_kind != 'chat_text':
+            payload['response_format'] = {'type':'json_object'}
         if self.include_reasoning is not None: payload['reasoning']={'enabled':self.include_reasoning}
         secrets=[self.api_key,*self.extra_headers.values()]
         headers={'Content-Type':'application/json',**self.extra_headers}
@@ -136,12 +137,28 @@ class LLMClient:
                 if data.get('error'): raise LLMError('PROVIDER_ERROR','Provider returned an error inside a successful HTTP response.')
                 # Never record headers, credentials, or hidden reasoning. Keep final output + usage.
                 choices=data.get('choices') or []
+                if not isinstance(choices, list):
+                    raise LLMError('RESPONSE_FORMAT', 'Provider returned invalid completion choices.')
                 choice=choices[0] if choices else {}
+                if not isinstance(choice, dict):
+                    raise LLMError('RESPONSE_FORMAT', 'Provider returned an invalid completion choice.')
                 record.update(finish_reason=choice.get('finish_reason'),phase='parsing_response')
                 self._notify()
                 message=choice.get('message') or {}
+                if not isinstance(message, dict):
+                    raise LLMError('RESPONSE_FORMAT', 'Provider returned an invalid completion message.')
                 record['response']={'content':message.get('content'),'tool_calls':message.get('tool_calls')}
-                if choice.get('finish_reason')=='length': raise LLMError('TRUNCATED','Output token limit reached; increase max_tokens or reduce document size.')
+                truncated = choice.get('finish_reason') == 'length'
+                if truncated and self.response_kind != 'chat_text':
+                    raise LLMError('TRUNCATED','Output token limit reached; increase max_tokens or reduce document size.')
+                if self.response_kind == 'chat_text':
+                    try:
+                        answer = chat_answer(self._extract_content(data, allow_tool_calls=False))
+                    except (AssistantFormatError, LLMError) as exc:
+                        code = 'TRUNCATED' if truncated and exc.code == 'EMPTY_CONTENT' else exc.code
+                        raise LLMError(code, str(exc)) from exc
+                    record['phase'] = 'completed'
+                    return {'answer': answer, 'partial': truncated}
                 content=self._extract_content(data)
                 if self.response_kind == 'assistant':
                     try:
@@ -263,15 +280,16 @@ class LLMClient:
         return {'chat_completions':self.test_connection()}
 
     @staticmethod
-    def _extract_content(data):
+    def _extract_content(data, *, allow_tool_calls=True):
         choices=data.get('choices') or []
-        msg=choices[0].get('message',{}) if choices else {}
+        msg=(choices[0].get('message') or {}) if choices else {}
         content=msg.get('content')
         if isinstance(content,list): content=''.join(str(x.get('text','')) for x in content if isinstance(x,dict))
         if content and str(content).strip(): return str(content).strip()
-        for call in msg.get('tool_calls') or []:
-            args=call.get('function',{}).get('arguments')
-            if args: return args
+        if allow_tool_calls:
+            for call in msg.get('tool_calls') or []:
+                args=call.get('function',{}).get('arguments')
+                if args: return args
         raise LLMError('EMPTY_CONTENT','No final answer. Reasoning-only content is not a result; inspect output budget/provider configuration.')
 
     @staticmethod

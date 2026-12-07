@@ -948,7 +948,7 @@ export default function App() {
               request={assistantRequest}
               onRequestHandled={() => setAssistantRequest(null)}
               context={selectionContext}
-              onClearContext={() => setSelectionContext(null)}
+              onContextChange={setSelectionContext}
             />
           )}
         </>

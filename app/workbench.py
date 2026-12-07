@@ -32,7 +32,7 @@ from .review_store import ReviewStore, ConflictError, ReviewIntakeError, now
 from .settings import ROOT, load_settings
 from .review_runner import run_review, review_summary
 from .engineering_workspace import current_document, workspace_fingerprint, engineering_context
-from .workspace_assistant import assistant_prompt, run_assistant, assistant_failure
+from .workspace_assistant import assistant_prompt, run_assistant, assistant_failure, proposal_mode
 from .tid_export import export_tid
 from .transport_diagnostics import summarize_calls
 
@@ -273,15 +273,18 @@ def create_app(data_dir=None, dist_dir=None):
         project = store.get(pid)
         if project['version'] != body.version:
             raise ConflictError('Çalışma değişti. Güncel sürümü açıp sorunuzu yeniden gönderin.')
-        if body.mode not in ('chat', 'tid', 'assumption'):
+        if body.mode not in ('chat', 'proposal', 'tid', 'assumption'):
             raise ValueError('Geçersiz sohbet modu.')
         if body.profile not in {p['id'] for p in profiles()}:
             raise ValueError('Model profili bulunamadı.')
+        if body.pending_commands and not proposal_mode(body.mode):
+            raise ValueError('Bekleyen kararlar için değişiklik önerisi isteyin.')
         if any(c.get('action') != 'upsert_assumption' for c in body.pending_commands):
             raise ValueError('Bekleyen karar yalnızca varsayım düzenlemesi olabilir.')
-        effective = deepcopy(project)
+        effective = project
         if body.pending_commands:
-            effective['state'] = store.apply_commands(project['state'], project['original'], body.pending_commands, body.actor, body.message)
+            state = store.apply_commands(project['state'], project['original'], body.pending_commands, body.actor, body.message)
+            effective = {**project, 'state': state}
         prompt = assistant_prompt(effective, body.message, body.mode, store.conversation(pid), body.selection, body.pending_commands)
         cfg = load_settings(ROOT/f'profiles/{body.profile}.json')
         cfg.update(timeout=body.timeout, max_tokens=body.max_tokens)
@@ -294,7 +297,7 @@ def create_app(data_dir=None, dist_dir=None):
                 raise HTTPException(409, 'Bir model işlemi zaten çalışıyor. Tamamlanmasını bekleyin.')
             jid = uuid.uuid4().hex
             turn = dict(id=jid, message=body.message, mode=body.mode, version=body.version,
-                        actor=body.actor, created=now(), status='queued', result=None)
+                        actor=body.actor, selection=body.selection, created=now(), status='queued', result=None)
             job = dict(id=jid, created=now(), project_id=pid, mode='assistant', status='queued',
                        message='Proje asistanı yanıt hazırlıyor.', timeout=body.timeout,max_tokens=body.max_tokens,
                        profile=body.profile, model=cfg.get('model'), base_version=body.version)
@@ -302,15 +305,14 @@ def create_app(data_dir=None, dist_dir=None):
             controls[jid] = threading.Event()
 
         def worker_assistant():
-            diagnostics = []
             client=None
             try:
                 job.update(status='running', started_at=now()); store.save_job(job)
                 deadline = time.monotonic()+cfg['timeout']
-                client = LLMClient(**{**cfg, 'response_kind':'assistant'}, isolate=True, cancel_event=controls[jid], deadline=deadline,
+                kind = 'assistant' if proposal_mode(body.mode) else 'chat_text'
+                client = LLMClient(**{**cfg, 'response_kind': kind, 'max_retries': 0}, isolate=True, cancel_event=controls[jid], deadline=deadline,
                                    on_progress=lambda calls: record_transport(job,calls))
-                result = run_assistant(client, prompt, effective, body.mode, diagnostics,
-                                       cancel_event=controls[jid], deadline=deadline)
+                result = run_assistant(client, prompt, effective, body.mode)
                 commands = body.pending_commands + result['commands']
                 result['commands'] = commands
                 if commands:
@@ -322,14 +324,13 @@ def create_app(data_dir=None, dist_dir=None):
                     except (ValueError, KeyError) as exc:
                         result['proposal_error'] = 'Önerinin alanları eksik veya geçersiz. Düzenlemeyi daha açık tanımlayarak yeniden isteyin.' if isinstance(exc, ValidationError) else 'Öneri uygulanabilir değil: '+str(exc)
                 turn.update(status='completed', result=result)
-                job.update(status='completed', message='Asistan yanıtı hazır. Önerileri sohbet panelinde inceleyin.')
+                job.update(status='completed', message='Asistan yanıtı hazır.')
             except Exception as exc:
                 code, message = assistant_failure(exc) or review_failure(exc)
                 job.update(status='cancelled' if code=='CANCELLED' else 'failed', error_code=code, message=message)
                 turn.update(status=job['status'], error=message)
             finally:
                 if client is not None: record_transport(job,client.calls,persist=False)
-                job['assistant_diagnostics'] = diagnostics
                 job['finished_at'] = now()
                 store.save_conversation(pid, turn); store.save_job(job)
                 controls.pop(jid, None); cfg.pop('api_key', None)

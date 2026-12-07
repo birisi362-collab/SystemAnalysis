@@ -60,6 +60,7 @@ class EngineeringTests(unittest.TestCase):
         self.fail('Job did not finish')
 
     def ask(self, result, **body):
+        body.setdefault('mode', 'proposal')
         with patch('app.workbench.LLMClient') as client:
             client.return_value.extract_json.return_value=result
             response = self.client.post(self.url+'/assistant', headers=self.headers,
@@ -485,31 +486,23 @@ class EngineeringTests(unittest.TestCase):
         self.assertIsNone(turn['result'])
         self.assertEqual(self.store.get(self.p['id'])['version'],0)
 
-    def test_assistant_recovers_wrong_envelope_without_modifying_project(self):
-        before=deepcopy(self.p['state'])
-        with patch('app.workbench.LLMClient') as client:
-            client.return_value.extract_json.side_effect=[{'findings':[]},{'answer':'Tasarımı açıklıyorum.'}]
-            response=self.client.post(self.url+'/assistant',headers=self.headers,
-                json=dict(version=0,message='Tasarımı açıkla.',profile='openrouter_nemotron'))
-            job=self.wait_job(response.json()['id'])
-            self.assertEqual(client.return_value.extract_json.call_count,2)
-            self.assertEqual(client.call_args.kwargs['response_kind'],'assistant')
+    def test_chat_discards_structured_commands_even_if_client_returns_them(self):
+        job, turn, _ = self.ask({'answer':'Tasarımı açıklıyorum.', 'commands':[self.source()]}, mode='chat')
         self.assertEqual(job['status'],'completed',job)
-        self.assertEqual(job['assistant_diagnostics'][0]['code'],'SCHEMA')
-        self.assertEqual(self.store.get(self.p['id'])['state'],before)
-        self.assertEqual(self.store.conversation(self.p['id'])[-1]['result']['commands'],[])
+        self.assertEqual(turn['result']['commands'],[])
+        self.assertEqual(turn['result']['answer'],'Tasarımı açıklıyorum.')
+        self.assertEqual(self.store.get(self.p['id'])['version'],0)
 
     def test_assistant_format_failure_is_specific_and_preserves_state(self):
         with patch('app.workbench.LLMClient') as client:
             client.return_value.extract_json.side_effect=LLMError('INVALID_JSON','bad final output')
             response=self.client.post(self.url+'/assistant',headers=self.headers,
-                json=dict(version=0,message='Açıkla.',profile='openrouter_nemotron',api_key='TEST_SECRET'))
+                json=dict(version=0,message='G-01 maddesini düzenle.',mode='proposal',profile='openrouter_nemotron',api_key='TEST_SECRET'))
             job=self.wait_job(response.json()['id'])
-            self.assertEqual(client.return_value.extract_json.call_count,2)
+            client.return_value.extract_json.assert_called_once()
         self.assertEqual(job['error_code'],'ASSISTANT_FORMAT')
         turn=self.store.conversation(self.p['id'])[-1]
-        self.assertIn('biçim düzeltme',turn['error'])
-        self.assertNotIn('beklenen inceleme biçimi',turn['error'])
+        self.assertIn('değişiklik paketi',turn['error'])
         self.assertIsNone(turn['result'])
         self.assertEqual(self.store.get(self.p['id'])['version'],0)
         self.assertNotIn('TEST_SECRET',self.client.get('/api/jobs/'+job['id']+'/diagnostics').text)
@@ -551,7 +544,7 @@ class EngineeringTests(unittest.TestCase):
             return dict(answer='Öneri',commands=[self.source()])
         with patch('app.workbench.LLMClient') as client:
             client.return_value.extract_json.side_effect=response
-            request=self.client.post(self.url+'/assistant',headers=self.headers,json=dict(version=0,message='Öner',profile='openrouter_nemotron'))
+            request=self.client.post(self.url+'/assistant',headers=self.headers,json=dict(version=0,message='Öner',mode='proposal',profile='openrouter_nemotron'))
             self.assertTrue(started.wait(2))
             self.apply(self.preview([self.source('Mühendisin yeni metni.')]))
             release.set();job=self.wait_job(request.json()['id'])

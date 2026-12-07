@@ -12,19 +12,22 @@ export function objectName(project, id, original = false) {
     ? `${a.components.find((c) => c.id === e.source)?.name || "Kaldırılmış başlangıç"} ${e.direction === "bidirectional" ? "↔" : "→"} ${a.components.find((c) => c.id === e.target)?.name || "Kaldırılmış hedef"}`
     : "Kaldırılmış öğe";
 }
-export function readableText(text, project) {
-  const labels = {
-    ...project.source_labels,
-    ...Object.fromEntries(
-      (project.state.assumption_records || []).map((r) => [r.id, r.text]),
-    ),
-    ...Object.fromEntries(
-      [
-        ...project.state.architecture.components,
-        ...project.state.architecture.connections,
-      ].map((o) => [o.id, objectName(project, o.id)]),
-    ),
-  };
+export function readableText(text, project, { assumptionsOnly = false } = {}) {
+  const assumptions = Object.fromEntries(
+    (project.state.assumption_records || []).map((r) => [r.id, r.text]),
+  );
+  const labels = assumptionsOnly
+    ? assumptions
+    : {
+        ...project.source_labels,
+        ...assumptions,
+        ...Object.fromEntries(
+          [
+            ...project.state.architecture.components,
+            ...project.state.architecture.connections,
+          ].map((o) => [o.id, objectName(project, o.id)]),
+        ),
+      };
   const keys = Object.keys(labels).sort((a, b) => b.length - a.length);
   const result = keys.length
     ? (text || "").replace(

@@ -1009,8 +1009,10 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
                       disabled={busy || !!edit}
                       onClick={() =>
                         onAssistant({
+                          mode: "assumption",
                           selection: { assumption_id: r.id },
-                          message: `Kaydedilen bu varsayım kararının şema ve TİD üzerindeki etkilerini incele ve gereken değişiklikleri öner: ${r.text}. Karar: ${assumptionStates[r.status]}. Gerekçe: ${r.note}. Doğru bilgi: ${r.alternative || "Belirtilmedi; bilinmeyen ayrıntıyı uydurma."}`,
+                          message:
+                            "Seçili varsayım kararının şema ve TİD üzerindeki etkilerini incele. Gerekli değişiklikleri öner.",
                         })
                       }
                     >
@@ -1052,7 +1054,7 @@ export function AssistantPanel({
   open,
   onOpenChange,
   context,
-  onClearContext,
+  onContextChange,
   connectionError,
 }) {
   const [message, setMessage] = useState(""),
@@ -1094,14 +1096,18 @@ export function AssistantPanel({
   }, [turns, open]);
   const send = async (e) => {
     e.preventDefault();
+    const text = message.trim();
+    if (!text || running || busy) return;
+    const requestMode =
+      mode !== "chat" ? mode : e.nativeEvent.submitter?.value || "chat";
     setWorking(true);
     setError("");
     try {
       const result = await api(`/projects/${project.id}/assistant`, {
         ...modelSettings.getSettings(),
         version: project.version,
-        message,
-        mode,
+        message: text,
+        mode: requestMode,
         actor: actor.trim() || "Mühendis",
         selection: context || {},
       });
@@ -1113,6 +1119,12 @@ export function AssistantPanel({
     } finally {
       setWorking(false);
     }
+  };
+  const reopenRequest = (turn) => {
+    setMessage(turn.message);
+    setMode(turn.mode || "chat");
+    onContextChange(turn.selection || null);
+    composer.current?.focus();
   };
   const contextLabel =
     context?.quote ||
@@ -1197,15 +1209,15 @@ export function AssistantPanel({
             <article className="chat-turn" key={t.id}>
               <div className="chat-question">
                 <small>{t.actor}</small>
-                <p className="preserve-text">
-                  {readableText(t.message, project)}
-                </p>
+                <p className="preserve-text">{t.message}</p>
               </div>
               {t.result ? (
                 <div className="chat-answer">
                   <small>Proje asistanı</small>
                   <p className="preserve-text">
-                    {readableText(t.result.answer, project)}
+                    {readableText(t.result.answer, project, {
+                      assumptionsOnly: true,
+                    })}
                   </p>
                   {t.result.response_notice && (
                     <p className="notice amber">{t.result.response_notice}</p>
@@ -1241,7 +1253,11 @@ export function AssistantPanel({
                           !!t.result.proposal_error
                         }
                         onClick={() =>
-                          onCommands(t.result.commands, t.message, t.version)
+                          onCommands(
+                            t.result.commands,
+                            t.message.slice(0, 5000),
+                            t.version,
+                          )
                         }
                       >
                         Değişiklikleri önizle · {t.result.commands.length}
@@ -1266,25 +1282,33 @@ export function AssistantPanel({
                 </p>
               )}
               {!t.imported && (
-                <>
-                  <Button
+                <div className="chat-turn-actions">
+                  {(t.error ||
+                    t.result?.proposal_error ||
+                    (!running && ["queued", "running"].includes(t.status))) && (
+                    <Button onClick={() => reopenRequest(t)}>
+                      Mesajı düzenle
+                    </Button>
+                  )}
+                  <button
+                    type="button"
+                    className="chat-details-toggle"
+                    aria-expanded={diagnosticsId === t.id}
                     onClick={() =>
                       setDiagnosticsId(diagnosticsId === t.id ? null : t.id)
                     }
                   >
-                    {diagnosticsId === t.id
-                      ? "İstek ayrıntılarını kapat"
-                      : "İstek ayrıntıları"}
-                  </Button>
-                  {diagnosticsId === t.id && (
-                    <ReviewDiagnostics
-                      job={{
-                        id: t.id,
-                        status: job?.id === t.id ? job.status : t.status,
-                      }}
-                    />
-                  )}
-                </>
+                    İstek ayrıntıları
+                  </button>
+                </div>
+              )}
+              {diagnosticsId === t.id && !t.imported && (
+                <ReviewDiagnostics
+                  job={{
+                    id: t.id,
+                    status: job?.id === t.id ? job.status : t.status,
+                  }}
+                />
               )}
             </article>
           ))}
@@ -1295,12 +1319,16 @@ export function AssistantPanel({
           </p>
         )}
         <form className="chat-composer" onSubmit={send}>
-          {mode === "tid" && (
+          {mode !== "chat" && (
             <div className="context-chip">
-              <span>Çalışma TİD’i için öneri</span>
+              <span>
+                {mode === "tid"
+                  ? "Çalışma TİD’i için öneri"
+                  : "Değişiklik önerisi"}
+              </span>
               <button
                 type="button"
-                aria-label="TİD modundan çık"
+                aria-label="Öneri modundan çık"
                 onClick={() => setMode("chat")}
               >
                 <X size={14} />
@@ -1316,7 +1344,7 @@ export function AssistantPanel({
               <button
                 type="button"
                 aria-label="Konuşma bağlamını kaldır"
-                onClick={onClearContext}
+                onClick={() => onContextChange(null)}
               >
                 <X size={14} />
               </button>
@@ -1326,18 +1354,34 @@ export function AssistantPanel({
             ref={composer}
             aria-label="Mesajınız"
             required
+            maxLength={8000}
+            disabled={working}
             rows={3}
             value={message}
             onChange={(e) => setMessage(e.target.value)}
-            placeholder="Bir soru sorun veya değişiklik isteyin…"
+            onKeyDown={(e) => {
+              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+                e.preventDefault();
+                if (!e.repeat) e.currentTarget.form.requestSubmit();
+              }
+            }}
+            placeholder={
+              mode === "chat"
+                ? "Proje hakkında bir soru sorun…"
+                : "İstediğiniz değişikliği yazın…"
+            }
           />
           <div className="chat-send">
-            <small>
-              {running
-                ? "Model işlemi sürüyor…"
-                : "Değişiklikler onayınızla uygulanır."}
-            </small>
-            {running && job?.mode === "assistant" ? (
+            {running && (
+              <small role="status">
+                {job?.mode === "assistant" || working
+                  ? "Yanıt hazırlanıyor…"
+                  : "Model başka bir isteği işliyor…"}
+              </small>
+            )}
+            {running &&
+            job?.mode === "assistant" &&
+            job.project_id === project.id ? (
               <Button
                 onClick={() =>
                   api(`/jobs/${job.id}/cancel`, {}).catch((e) =>
@@ -1348,14 +1392,26 @@ export function AssistantPanel({
                 Durdur
               </Button>
             ) : (
-              <Button
-                icon={Send}
-                type="submit"
-                className="primary"
-                disabled={running || busy || !message.trim()}
-              >
-                Gönder
-              </Button>
+              <>
+                <Button
+                  icon={Send}
+                  type="submit"
+                  value="chat"
+                  className="primary"
+                  disabled={running || busy || !message.trim()}
+                >
+                  {mode === "chat" ? "Gönder" : "Öneri iste"}
+                </Button>
+                {mode === "chat" && (
+                  <Button
+                    type="submit"
+                    value="proposal"
+                    disabled={running || busy || !message.trim()}
+                  >
+                    Değişiklik öner
+                  </Button>
+                )}
+              </>
             )}
           </div>
         </form>
