@@ -559,6 +559,57 @@ class EngineeringTests(unittest.TestCase):
                 self.assertIsNone(turn['result'])
         self.assertEqual(self.store.get(self.p['id'])['version'], 0)
 
+    def test_design_session_uses_engineer_replies_and_applies_only_after_approval(self):
+        source = self.p['state']['source_catalog'][0]
+        selection = {'kind': 'connection', 'id': 'E1'}
+        question = 'Bağlantıdaki ilerleme bilgisini onaylayalım mı?'
+        first = dict(answer='Bağlantı, ölçüm verisini taşıyor.', question=question,
+                     question_kind='confirmation', principle='Bakım deposunda kabul kaydı izlenebilir.',
+                     citations=[dict(source_id=source['requirement_id'], quote=source['text'])])
+        initial = self.store.get(self.p['id'])
+        job, turn, _ = self.ask(first, mode='design_chat', selection=selection)
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertEqual(turn['result']['question_kind'], 'confirmation')
+        self.assertEqual(turn['result']['citations'][0]['document'], 'current')
+        self.assertEqual(turn['result']['principle'], first['principle'])
+        job, _, prompt = self.ask(dict(answer='İlerleme bilgisi mevcut akışın dışında kalabilir.'),
+                                  mode='design_chat', message=f'“{question}” sorusuna yanıtım\nHayır',
+                                  selection=selection)
+        self.assertEqual(job['status'], 'completed', job)
+        data = json.loads(prompt.split('PROJECT DATA\n', 1)[1].split('\nMODE:', 1)[0])
+        self.assertEqual(data['selected'], selection)
+        self.assertEqual(data['recent_conversation'][0]['assistant']['question'], question)
+        self.assertTrue(prompt.endswith('Hayır'))
+
+        connection = dict(self.p['state']['architecture']['connections'][0], label='Ölçüm verisi')
+        proposal = dict(answer='Yalnızca bağlantı etiketi güncellenecek.', commands=[
+            dict(action='upsert_connection', id='E1', value=connection),
+        ])
+        job, turn, prompt = self.ask(proposal, mode='design_proposal', selection=selection)
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertIn('Hayır', prompt)
+        self.assertEqual(turn['result']['preview']['changes'][0]['after']['label'], 'Ölçüm verisi')
+        self.assertEqual(self.store.get(self.p['id']), initial)
+        self.apply(turn['result']['preview'])
+        self.assertEqual(self.p['version'], 1)
+        self.assertEqual(self.p['state']['architecture']['connections'][0]['label'], 'Ölçüm verisi')
+
+    def test_design_session_scopes_commands_and_keeps_open_questions_out_of_previews(self):
+        connection = dict(self.p['state']['architecture']['connections'][0], label='Ölçüm verisi')
+        update = dict(action='upsert_connection', id='E1', value=connection)
+        for mode, command in [('design_chat', update), ('design_proposal', self.source())]:
+            with self.subTest(mode=mode):
+                job, turn, _ = self.ask(dict(answer='Öneri', commands=[command]), mode=mode)
+                self.assertEqual(job['error_code'], 'ASSISTANT_COMMAND')
+                self.assertIsNone(turn['result'])
+        result = dict(answer='Bir yol seçelim.', question='Bağlantı etiketini değiştirelim mi?',
+                      question_kind='confirmation', commands=[update])
+        job, turn, _ = self.ask(result, mode='design_proposal')
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertEqual(turn['result']['commands'], [])
+        self.assertNotIn('preview', turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['version'], 0)
+
     def test_assistant_format_failure_is_specific_and_preserves_state(self):
         with patch('app.workbench.LLMClient') as client:
             client.return_value.extract_json.side_effect=LLMError('INVALID_JSON','bad final output')

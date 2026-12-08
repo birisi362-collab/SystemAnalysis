@@ -32,7 +32,7 @@ from .review_store import ReviewStore, ConflictError, ReviewIntakeError, now
 from .settings import ROOT, load_settings
 from .review_runner import run_review, review_summary
 from .engineering_workspace import current_document, workspace_fingerprint, engineering_context
-from .workspace_assistant import assistant_prompt, run_assistant, assistant_failure, proposal_mode
+from .workspace_assistant import DESIGN_SESSION_MODES, assistant_prompt, run_assistant, assistant_failure, proposal_mode
 from .tid_export import export_tid
 from .transport_diagnostics import summarize_calls
 
@@ -293,7 +293,7 @@ def create_app(data_dir=None, dist_dir=None):
         project = store.get(pid)
         if project['version'] != body.version:
             raise ConflictError('Çalışma değişti. Güncel sürümü açıp sorunuzu yeniden gönderin.')
-        if body.mode not in ('chat', 'proposal', 'tid', 'assumption', 'design_review'):
+        if body.mode not in {'chat', 'proposal', 'tid', 'assumption', 'design_review'} | DESIGN_SESSION_MODES:
             raise ValueError('Geçersiz sohbet modu.')
         if body.profile not in {p['id'] for p in profiles()}:
             raise ValueError('Model profili bulunamadı.')

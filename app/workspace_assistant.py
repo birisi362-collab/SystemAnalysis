@@ -24,6 +24,12 @@ class AssistantResult(BaseModel):
     commands: list[dict] = Field(default_factory=list, max_length=40)
 
 
+class DesignSessionResult(AssistantResult):
+    question: str = Field(default='', max_length=500)
+    question_kind: Literal['confirmation', 'open'] = 'open'
+    principle: str = Field(default='', max_length=1000)
+
+
 class ReviewPoint(BaseModel):
     model_config = ConfigDict(extra='forbid', str_strip_whitespace=True)
     title: str = Field(min_length=1, max_length=180)
@@ -93,6 +99,38 @@ Commands must contain actual changes. If the correct alternative is unknown, ask
 """
 
 
+DESIGN_SESSION_SYSTEM = PROJECT_RULES + """
+Collaborate with the engineer as they develop the current architecture. Treat the diagram as a draft.
+Use the selected component, connection, source, or topic when provided. Continue the conversation
+from the engineer's latest answer or correction. The current project snapshot takes precedence over
+older turns and proposals. Do not present a draft or a previous model suggestion as a decision.
+In Turkish, explain how you understood the current design and suggest a concrete direction when
+supported. Explain the trade-off if several approaches fit. Ask one focused question when a decision
+is needed to keep working. Prefer an explicit yes/no question about a single proposed direction and
+set question_kind to confirmation. Use open when the engineer needs to supply a fact or describe a
+choice. Treat a no as rejection of the proposed direction and explore the rationale or an alternative.
+Keep the question separate from your answer. Include exact current TİD
+quotes only in citations. Use principle for a relevant generic example from a similar system and
+explain the condition that makes it relevant. A generic example cannot establish a TİD requirement.
+Use civilian examples or non-operational support processes such as maintenance and inventory. For
+weapons, targeting or attack workflows, limit assistance to generic document traceability and do not
+suggest designs or prepare implementation changes.
+Return one JSON object: {"answer":"how you understood the draft and your direction", "question":"next
+design decision to discuss, or empty", "question_kind":"confirmation|open", "principle":"optional general analogy or empty", "citations":[],
+"commands":[]}. Citations are {"source_id":"exact current TİD ID","document":"current","quote":"verbatim text"}.
+In design_chat, use commands=[]. In design_proposal, prepare a small preview of the discussed changes
+if there is enough information. If a material choice is still open, ask the engineer and use commands=[].
+In design_proposal allow only upsert_component, upsert_connection, delete_component, delete_connection.
+Each command uses {"action":..., "id":..., "value":..., "reason":"Turkish rationale"}.
+Component values use id, name, category, description and evidence. Connection values use id, source,
+target, direction (unidirectional/bidirectional), type (data/control/power/communication/mechanical/thermal/unknown),
+protocol, label, description and evidence. Evidence uses {requirement_id, quote} from current TİD.
+Use [] for evidence on engineering additions without a TİD basis. Preserve existing IDs and evidence
+on updates and link endpoints by component ID. Put components before their new connections. Delete only
+when explicitly requested and pass {"cascade":true}. Previewing changes requires engineer approval to apply.
+"""
+
+
 DESIGN_REVIEW_SYSTEM = PROJECT_RULES + """
 Perform a read-only engineering documentation review of current_tid. Focus on decisions that change
 scope, responsibility, verification, or integration. Start from selected context when given and check
@@ -131,6 +169,9 @@ Keep each point concise. Use empty arrays for unused options or citations.
 
 def proposal_mode(mode):
     return mode in ('proposal', 'tid', 'assumption')
+
+
+DESIGN_SESSION_MODES = {'design_chat', 'design_proposal'}
 
 
 def prompt_assumptions(records):
@@ -201,6 +242,14 @@ def assistant_prompt(project, message, mode, history, selection, pending_command
                              for turn in history if turn.get('status') == 'completed'][-8:],
         pending_engineer_commands=pending_commands,
     )
+    if mode in DESIGN_SESSION_MODES:
+        context.update(working_version=project['version'], recent_conversation=[
+            dict(user=turn.get('message'), version=turn.get('version'), selected=turn.get('selection'),
+                 assistant={key: turn['result'][key] for key in ('answer', 'question', 'question_kind', 'principle')
+                            if key in turn['result']})
+            for turn in history if turn.get('status') == 'completed'
+            and turn.get('mode') in DESIGN_SESSION_MODES and turn.get('result')
+        ][-8:])
     body = json.dumps(context, ensure_ascii=False, separators=(',', ':'))
     return ('PROJECT DATA\n'+body+'\nMODE: '+mode+'\nUSER REQUEST\n'+message+
             ('\nReturn only source edits for commands. Discuss architecture changes in answer.' if mode=='tid' else '')+
@@ -219,19 +268,31 @@ def validate_citations(citations, project):
 
 
 def validate_answer(raw, project, mode):
+    design_session = mode in DESIGN_SESSION_MODES
     if isinstance(raw, dict):
         # Providers sometimes emit null for unused optional arrays. Treat null
         # as empty, without coercing strings/objects into executable proposals.
         raw = {**raw, **{k: [] for k in ('citations', 'commands') if raw.get(k, []) is None}}
-    result = AssistantResult.model_validate(raw).model_dump()
+        if design_session:
+            raw.update({key: '' for key in ('question', 'principle') if raw.get(key, '') is None})
+    schema = DesignSessionResult if design_session else AssistantResult
+    result = schema.model_validate(raw).model_dump()
     if not result['answer'].strip():
         raise LLMError('SCHEMA', 'Assistant answer must not be blank.')
+    if design_session and any(c['document'] != 'current' for c in result['citations']):
+        raise LLMError('QUOTE_MISMATCH', 'Tasarım görüşmesi güncel TİD alıntısı gerektirir.')
     validate_citations(result['citations'], project)
     allowed = {'upsert_source','delete_source'} if mode=='tid' else {
         'upsert_source','delete_source','upsert_component','upsert_connection',
         'delete_component','delete_connection','upsert_assumption'}
+    if mode == 'design_chat':
+        allowed = set()
+    elif mode == 'design_proposal':
+        allowed = {'upsert_component', 'upsert_connection', 'delete_component', 'delete_connection'}
     if any(c.get('action') not in allowed for c in result['commands']):
         raise LLMError('ASSISTANT_COMMAND', 'Sohbet önerisi izin verilmeyen bir işlem içeriyor.')
+    if mode == 'design_proposal' and result['question'].strip():
+        result['commands'] = []
     return result
 
 
@@ -258,20 +319,21 @@ def run_assistant(client, prompt, project, mode):
     """Run one request. Only explicit proposal modes accept structured commands."""
     if mode == 'design_review':
         return run_design_review(client, prompt, project)
-    if not proposal_mode(mode):
+    if not proposal_mode(mode) and mode not in DESIGN_SESSION_MODES:
         reply = client.extract_json(CHAT_SYSTEM, prompt)
         result = {'answer': reply['answer'], 'citations': [], 'commands': []}
         if reply.get('partial'):
             result['response_notice'] = 'Model çıktı sınırına ulaştı. Yanıtın ulaşan kısmı gösteriliyor.'
         return result
     try:
-        reply = client.extract_json(PROPOSAL_SYSTEM, prompt)
+        reply = client.extract_json(DESIGN_SESSION_SYSTEM if mode in DESIGN_SESSION_MODES else PROPOSAL_SYSTEM, prompt)
         result = validate_answer(reply, project, mode)
     except (ValidationError, LLMError) as exc:
         if isinstance(exc, ValidationError) or exc.code in ('INVALID_JSON', 'SCHEMA'):
-            raise LLMError('ASSISTANT_FORMAT', 'The model returned an invalid change proposal.') from exc
+            code = 'DESIGN_SESSION_FORMAT' if mode in DESIGN_SESSION_MODES else 'ASSISTANT_FORMAT'
+            raise LLMError(code, 'The model returned an invalid assistant response.') from exc
         raise
-    if isinstance(client.calls, list) and client.calls and client.calls[-1].get('assistant_format') == 'text':
+    if mode != 'design_chat' and isinstance(client.calls, list) and client.calls and client.calls[-1].get('assistant_format') == 'text':
         result['response_notice'] = 'Model açıklama verdi. Önizlenebilir bir değişiklik paketi oluşmadı.'
     return result
 
@@ -282,6 +344,7 @@ def assistant_failure(exc):
     messages = {
         'ASSISTANT_FORMAT': 'Model geçerli bir değişiklik paketi oluşturamadı. İsteğinizi düzenleyip tekrar deneyin.',
         'DESIGN_REVIEW_FORMAT': 'Model geçerli inceleme kartları oluşturamadı. Daha dar bir kapsam seçip yeniden deneyebilirsiniz.',
+        'DESIGN_SESSION_FORMAT': 'Model tasarım görüşmesi için okunabilir bir yanıt oluşturamadı.',
         'QUOTE_MISMATCH': 'Asistan yanıtındaki alıntı TİD metniyle eşleşmedi. Yanıt ve değişiklik önerisi kullanılmadı.',
         'ASSISTANT_COMMAND': 'Asistan bu işlemde desteklenmeyen bir değişiklik önerdi. Öneri kullanılmadı.',
         'TRUNCATED': 'Asistan yanıtı çıktı sınırında kesildi. Model Ayarları alanından çıktı sınırını artırın veya daha dar bir soru sorun.',

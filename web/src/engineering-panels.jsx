@@ -502,7 +502,7 @@ export function TidPanel({
             disabled={busy || original || !!edit || !selected}
             onClick={() =>
               onAssistant({
-                mode: "design_review",
+                mode: "design_chat",
                 selection: { source_id: selected },
                 message:
                   "Seçili TİD maddesinde açık kalan kararları, doğrulama açısından doğurdukları soruları ve ilgili diğer maddeleri incele.",
@@ -1061,6 +1061,10 @@ export function AssistantPanel({
   job,
   onJob,
   onCommands,
+  onDesignPreview,
+  onDesign,
+  docked,
+  designWorkspace,
   request,
   onRequestHandled,
   busy,
@@ -1080,6 +1084,11 @@ export function AssistantPanel({
     [diagnosticsId, setDiagnosticsId] = useState(null);
   const history = useRef(null),
     composer = useRef(null);
+  const isDesign = (value) =>
+    value === "design_chat" || value === "design_proposal";
+  const composerMode =
+    mode === "chat" && designWorkspace ? "design_chat" : mode;
+  const latestDesignTurn = turns.findLast((turn) => isDesign(turn.mode));
   const running = working || ["queued", "running"].includes(job?.status);
   useEffect(() => {
     let active = true;
@@ -1095,9 +1104,9 @@ export function AssistantPanel({
     };
   }, [project.id, job?.status]);
   useEffect(() => {
-    if (request?.message) {
+    if (request) {
       setMode(request.mode || "chat");
-      setMessage(request.message);
+      if (request.message != null) setMessage(request.message);
       composer.current?.focus();
       onRequestHandled();
     }
@@ -1109,12 +1118,14 @@ export function AssistantPanel({
     if (history.current)
       history.current.scrollTop = history.current.scrollHeight;
   }, [turns, open]);
-  const send = async (e) => {
-    e.preventDefault();
-    const text = message.trim();
+  const sendMessage = async (
+    messageText,
+    requestMode,
+    selection,
+    clearDraft = true,
+  ) => {
+    const text = messageText.trim();
     if (!text || running || busy) return;
-    const requestMode =
-      mode !== "chat" ? mode : e.nativeEvent.submitter?.value || "chat";
     setWorking(true);
     setError("");
     try {
@@ -1124,35 +1135,60 @@ export function AssistantPanel({
         message: text,
         mode: requestMode,
         actor: actor.trim() || "Mühendis",
-        selection: context || {},
+        selection: selection || {},
       });
       onJob(result);
-      setMessage("");
-      setMode("chat");
+      if (clearDraft) {
+        setMessage("");
+        setMode("chat");
+      }
     } catch (e) {
       setError(e.message);
     } finally {
       setWorking(false);
     }
   };
+  const send = (e) => {
+    e.preventDefault();
+    const submitMode = e.nativeEvent.submitter?.value;
+    const requestMode = ["chat", "design_chat"].includes(composerMode)
+      ? submitMode || composerMode
+      : composerMode;
+    return sendMessage(message, requestMode, context);
+  };
+  const reply = (turn, choice = "") => {
+    const messageText = `“${turn.result.question}” sorusuna yanıtım\n${choice}`;
+    if (choice)
+      return sendMessage(messageText, "design_chat", turn.selection, false);
+    onDesign({
+      mode: "design_chat",
+      message: messageText + message,
+      selection: turn.selection,
+    });
+  };
   const reopenRequest = (turn) => {
+    if (isDesign(turn.mode)) {
+      onDesign({
+        mode: turn.mode,
+        message: turn.message,
+        selection: turn.selection,
+      });
+      return;
+    }
     setMessage(turn.message);
     setMode(turn.mode || "chat");
     onContextChange(turn.selection || null);
     composer.current?.focus();
   };
   const followUp = (point, selection) => {
-    setMode("design_review");
-    setMessage(
-      `“${point.title}” konusunu ayrıntılandır. ${point.question}\nKarar verebilmek için hangi bilgiyi kimden istemeliyiz?`,
-    );
     const source = point.citations[0];
-    onContextChange(
-      source
+    onDesign({
+      mode: "design_chat",
+      message: `“${point.title}” konusunu şema üzerinden tartışalım. ${point.question}`,
+      selection: source
         ? { source_id: source.source_id }
         : selection || { open_topic: point.title },
-    );
-    composer.current?.focus();
+    });
   };
   const contextLabel =
     context?.quote ||
@@ -1187,22 +1223,28 @@ export function AssistantPanel({
       )}
       <section
         hidden={!open}
-        className={"assistant-window " + (expanded ? "expanded" : "")}
-        aria-label="Proje asistanı"
+        className={
+          "assistant-window " + (docked ? "docked" : expanded ? "expanded" : "")
+        }
+        aria-label={designWorkspace ? "Tasarım görüşmesi" : "Proje asistanı"}
       >
         <header>
           <div>
             <MessageCircle size={19} />
-            <strong>Proje asistanı</strong>
+            <strong>
+              {designWorkspace ? "Tasarım görüşmesi" : "Proje asistanı"}
+            </strong>
           </div>
           <div>
-            <button
-              className="icon-button"
-              aria-label={expanded ? "Sohbeti küçült" : "Sohbeti büyüt"}
-              onClick={() => setExpanded(!expanded)}
-            >
-              {expanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
-            </button>
+            {!docked && (
+              <button
+                className="icon-button"
+                aria-label={expanded ? "Sohbeti küçült" : "Sohbeti büyüt"}
+                onClick={() => setExpanded(!expanded)}
+              >
+                {expanded ? <Minimize2 size={17} /> : <Maximize2 size={17} />}
+              </button>
+            )}
             <button
               className="icon-button"
               aria-label="Asistanı daralt"
@@ -1231,8 +1273,9 @@ export function AssistantPanel({
               <MessageCircle size={28} />
               <h3>Tasarım üzerine konuşalım.</h3>
               <p>
-                TİD, şema ve varsayımlar hakkında soru sorun veya düzenleme
-                isteyin. Değişiklikleri uygulamadan önce önizleyeceksiniz.
+                {designWorkspace
+                  ? "Bir bileşen veya bağlantı seçip nasıl tasarlanacağını konuşun. Bir yön belirlediğinizde şema önerisi isteyin."
+                  : "TİD, şema ve varsayımlar hakkında soru sorun veya düzenleme isteyin."}
               </p>
             </div>
           )}
@@ -1240,14 +1283,18 @@ export function AssistantPanel({
             <article className="chat-turn" key={t.id}>
               <div className="chat-question">
                 <small>{t.actor}</small>
-                <p className="preserve-text">{readableText(t.message, project)}</p>
+                <p className="preserve-text">
+                  {readableText(t.message, project)}
+                </p>
               </div>
               {t.result ? (
                 <div className="chat-answer">
                   <small>
                     {t.mode === "design_review"
                       ? "Tasarım incelemesi"
-                      : "Proje asistanı"}
+                      : isDesign(t.mode)
+                        ? "Tasarım görüşmesi"
+                        : "Proje asistanı"}
                   </small>
                   <p className="preserve-text">
                     {readableText(t.result.answer, project)}
@@ -1272,12 +1319,68 @@ export function AssistantPanel({
                         {c.document === "original"
                           ? project.original.source_catalog.find(
                               (source) => source.requirement_id === c.source_id,
-                            )?.original_id || sourceName(project, c.source_id, true)
+                            )?.original_id ||
+                            sourceName(project, c.source_id, true)
                           : sourceName(project, c.source_id)}
                       </b>
                       <p>{c.quote}</p>
                     </blockquote>
                   ))}
+                  {isDesign(t.mode) && t.result.principle && (
+                    <div className="design-turn-point">
+                      <b>Benzer sistemden çalışma prensibi</b>
+                      <p>{readableText(t.result.principle, project)}</p>
+                    </div>
+                  )}
+                  {isDesign(t.mode) && t.result.question && (
+                    <div className="design-turn-point">
+                      <b>Açık tasarım kararı</b>
+                      <p>{readableText(t.result.question, project)}</p>
+                      {t.id === latestDesignTurn?.id &&
+                        t.version === project.version &&
+                        !t.imported && (
+                          <div className="design-reply-actions">
+                            {t.result.question_kind === "confirmation" &&
+                              ["Evet", "Hayır"].map((choice) => (
+                                <Button
+                                  key={choice}
+                                  disabled={running || busy}
+                                  onClick={() => reply(t, choice)}
+                                >
+                                  {choice}
+                                </Button>
+                              ))}
+                            <Button
+                              disabled={running || busy}
+                              onClick={() => reply(t)}
+                            >
+                              {t.result.question_kind === "confirmation"
+                                ? "Diğer · Açıklama yaz"
+                                : "Yanıt yaz"}
+                            </Button>
+                          </div>
+                        )}
+                    </div>
+                  )}
+                  {t.mode === "design_chat" &&
+                    t.id === latestDesignTurn?.id &&
+                    t.version === project.version &&
+                    !t.imported &&
+                    !t.result.question && (
+                      <Button
+                        disabled={running || busy || !!message.trim()}
+                        onClick={() =>
+                          onDesign({
+                            mode: "design_proposal",
+                            message:
+                              "Bu görüşmede belirlediğimiz yönü şema değişikliği olarak hazırla.",
+                            selection: t.selection,
+                          })
+                        }
+                      >
+                        Şema önerisi hazırla
+                      </Button>
+                    )}
                   {t.result.proposal_error && (
                     <p className="notice amber">
                       {readableText(t.result.proposal_error, project)}
@@ -1293,14 +1396,19 @@ export function AssistantPanel({
                           !!t.result.proposal_error
                         }
                         onClick={() =>
-                          onCommands(
+                          (t.mode === "design_proposal"
+                            ? onDesignPreview
+                            : onCommands)(
                             t.result.commands,
                             t.message.slice(0, 5000),
                             t.version,
                           )
                         }
                       >
-                        Değişiklikleri önizle · {t.result.commands.length}
+                        {t.mode === "design_proposal"
+                          ? "Şemada önizle"
+                          : "Değişiklikleri önizle"}{" "}
+                        · {t.result.commands.length}
                       </Button>
                       {(t.imported || t.version !== project.version) && (
                         <p className="micro">
@@ -1359,14 +1467,16 @@ export function AssistantPanel({
           </p>
         )}
         <form className="chat-composer" onSubmit={send}>
-          {mode !== "chat" && (
+          {mode !== "chat" && mode !== "design_chat" && (
             <div className="context-chip">
               <span>
                 {mode === "tid"
                   ? "Çalışma TİD’i için öneri"
                   : mode === "design_review"
                     ? "Tasarım incelemesi"
-                    : "Değişiklik önerisi"}
+                    : mode === "design_proposal"
+                      ? "Şema önerisi"
+                      : "Değişiklik önerisi"}
               </span>
               <button
                 type="button"
@@ -1402,17 +1512,23 @@ export function AssistantPanel({
             value={message}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
                 if (!e.repeat) e.currentTarget.form.requestSubmit();
               }
             }}
             placeholder={
-              mode === "chat"
+              composerMode === "chat"
                 ? "Proje hakkında bir soru sorun…"
-                : mode === "design_review"
-                  ? "İncelemek istediğiniz konuyu yazın…"
-                  : "İstediğiniz değişikliği yazın…"
+                : composerMode === "design_chat"
+                  ? "Tasarım sorusu sorun veya kararınızı açıklayın…"
+                  : composerMode === "design_review"
+                    ? "İncelemek istediğiniz konuyu yazın…"
+                    : "İstediğiniz değişikliği yazın…"
             }
           />
           <div className="chat-send">
@@ -1440,23 +1556,31 @@ export function AssistantPanel({
                 <Button
                   icon={Send}
                   type="submit"
-                  value="chat"
+                  value={composerMode}
                   className="primary"
                   disabled={running || busy || !message.trim()}
                 >
-                  {mode === "chat"
+                  {composerMode === "chat" || composerMode === "design_chat"
                     ? "Gönder"
-                    : mode === "design_review"
+                    : composerMode === "design_review"
                       ? "İncelemeyi başlat"
-                      : "Öneri iste"}
+                      : composerMode === "design_proposal"
+                        ? "Şema önerisi iste"
+                        : "Öneri iste"}
                 </Button>
-                {mode === "chat" && (
+                {["chat", "design_chat"].includes(composerMode) && (
                   <Button
                     type="submit"
-                    value="proposal"
+                    value={
+                      composerMode === "design_chat"
+                        ? "design_proposal"
+                        : "proposal"
+                    }
                     disabled={running || busy || !message.trim()}
                   >
-                    Değişiklik öner
+                    {composerMode === "design_chat"
+                      ? "Şema önerisi iste"
+                      : "Değişiklik öner"}
                   </Button>
                 )}
               </>

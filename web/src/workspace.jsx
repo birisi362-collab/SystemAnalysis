@@ -15,6 +15,7 @@ import {
   X,
   PanelRightClose,
   PanelRightOpen,
+  MessageCircle,
 } from "lucide-react";
 import {
   api,
@@ -46,7 +47,6 @@ import {
   AssumptionsPanel,
   AssistantPanel,
 } from "./engineering-panels.jsx";
-import { DesignReviewPanel } from "./design-review.jsx";
 
 function Workspace({
   project,
@@ -58,6 +58,12 @@ function Workspace({
   onHistoryClose,
   onEditing,
   onContextChange,
+  designDocked,
+  onDesign,
+  onCloseDesign,
+  canvasPreview,
+  onPreviewDetails,
+  onCancelPreview,
 }) {
   const [selection, setSelection] = useState(null),
     [sourceId, setSourceId] = useState(null),
@@ -91,6 +97,7 @@ function Workspace({
   };
   const architecture = project.state.architecture,
     active = project.topics.find((t) => t.id === topicId);
+  const inspectorVisible = right && (!designDocked || !!draft || noteOpen);
   const object = selection
     ? architecture[
         selection.kind === "component" ? "components" : "connections"
@@ -99,7 +106,16 @@ function Workspace({
   const changes = useMemo(
     () =>
       !draft
-        ? []
+        ? (canvasPreview?.changes || [])
+            .filter((change) =>
+              ["component", "connection"].includes(change.kind),
+            )
+            .map(({ kind, id, before, after }) => ({
+              kind,
+              id,
+              action: !after ? "remove" : before ? "update" : "add",
+              value: after,
+            }))
         : draft.mode === "proposal"
           ? draft.changes
           : [
@@ -115,7 +131,7 @@ function Workspace({
                 value: draft.value,
               },
             ],
-    [draft],
+    [draft, canvasPreview],
   );
   const shown = useMemo(
     () => applyPreview(architecture, changes),
@@ -153,6 +169,7 @@ function Workspace({
     safe(() => {
       setTopicId(id);
       setSelection(null);
+      onContextChange(id ? { topic_id: id } : null);
       setRight(true);
       setFocusMode("topic");
       const t = project.topics.find((t) => t.id === id);
@@ -254,21 +271,53 @@ function Workspace({
             {architecture.connections.length} bağlantı
           </span>
         </div>
-        <span className="studio-hint">
-          Belgeyi gör. Şemayı düzenle. Öneriyi değerlendir.
-        </span>
-        <button
-          className="icon-button"
-          aria-label={
-            right ? "Düzenleme panelini daralt" : "Düzenleme panelini aç"
-          }
-          onClick={() => setRight(!right)}
-        >
-          {right ? <PanelRightClose size={17} /> : <PanelRightOpen size={17} />}
-        </button>
+        <div className="inline studio-design-actions">
+          {canvasPreview ? (
+            <>
+              <Button
+                className="primary"
+                onClick={onPreviewDetails}
+                disabled={busy}
+              >
+                Ayrıntılar ve onay
+              </Button>
+              <Button onClick={onCancelPreview} disabled={busy}>
+                Önizlemeden çık
+              </Button>
+            </>
+          ) : (
+            !designDocked && (
+              <Button
+                icon={MessageCircle}
+                onClick={onDesign}
+                disabled={busy || !!draft || noteOpen}
+              >
+                Tasarımı birlikte geliştir
+              </Button>
+            )
+          )}
+          <button
+            className="icon-button"
+            aria-label={
+              inspectorVisible
+                ? "Düzenleme panelini daralt"
+                : "Düzenleme panelini aç"
+            }
+            onClick={() => {
+              if (designDocked && !inspectorVisible) onCloseDesign();
+              setRight(!inspectorVisible);
+            }}
+          >
+            {inspectorVisible ? (
+              <PanelRightClose size={17} />
+            ) : (
+              <PanelRightOpen size={17} />
+            )}
+          </button>
+        </div>
       </div>
       <div
-        className={`studio ${left ? "" : "document-hidden"} ${right ? "" : "inspector-hidden"}`}
+        className={`studio ${left ? "" : "document-hidden"} ${inspectorVisible ? "" : "inspector-hidden"}`}
         style={{
           "--document-width": widths[0] + "px",
           "--inspector-width": widths[1] + "px",
@@ -353,7 +402,7 @@ function Workspace({
             onSelect={select}
             onFinding={topic}
             onNew={add}
-            preview={!!draft}
+            preview={!!draft || !!canvasPreview}
             onMarkers={() => setMarkers(!markers)}
           />
         </ReactFlowProvider>
@@ -499,13 +548,17 @@ export default function App() {
     );
   const [preview, setPreview] = useState(null),
     [previewError, setPreviewError] = useState(""),
+    [previewOnCanvas, setPreviewOnCanvas] = useState(false),
+    [previewDetailsOpen, setPreviewDetailsOpen] = useState(false),
     [assistantRequest, setAssistantRequest] = useState(null),
     [mainTab, setMainTab] = useState("schema"),
     [assistantOpen, setAssistantOpen] = useState(false),
+    [designWorkspace, setDesignWorkspace] = useState(false),
     [selectionContext, setSelectionContext] = useState(null),
     [settingsOpen, setSettingsOpen] = useState(false);
   const modelSettings = useModelSettings(bootstrap?.profiles);
   const previewResolver = useRef(null);
+  const currentProject = useRef(null);
   const lock = useRef(false);
   const refresh = async () => {
     const b = await api("/bootstrap");
@@ -514,6 +567,14 @@ export default function App() {
     return b;
   };
   const load = (p) => {
+    if (currentProject.current !== p.id) {
+      currentProject.current = p.id;
+      setSelectionContext(null);
+      setAssistantRequest(null);
+      setDesignWorkspace(false);
+      setAssistantOpen(false);
+      closePreview(false);
+    }
     setProject(p);
     localStorage.setItem("workbench.project", p.id);
     setError("");
@@ -547,10 +608,6 @@ export default function App() {
       })
       .catch((e) => setError(e.message));
   }, []);
-  useEffect(() => {
-    setSelectionContext(null);
-    setAssistantRequest(null);
-  }, [project?.id]);
   useEffect(() => localStorage.setItem("workbench.actor", actor), [actor]);
   useEffect(() => {
     if (!job || !["queued", "running"].includes(job.status)) return;
@@ -563,6 +620,14 @@ export default function App() {
           j.mode !== "assistant"
         ) {
           load(await api("/projects/" + j.project_id));
+          if (["live", "fixture"].includes(j.mode)) {
+            openDesign({
+              mode: "design_chat",
+              selection: null,
+              message:
+                "İlk şema taslağını nasıl yorumladığını açıkla. Birlikte netleştirmemiz gereken ilk tasarım kararını sor.",
+            });
+          }
           await refresh();
         }
         setJob(j);
@@ -600,6 +665,7 @@ export default function App() {
     commands,
     reason = "Mühendis düzenlemesi",
     version = project.version,
+    showOnCanvas = false,
   ) => {
     if (lock.current || previewResolver.current) return false;
     lock.current = true;
@@ -613,6 +679,8 @@ export default function App() {
         actor: actor.trim() || "Mühendis",
         reason: reason || "Mühendis düzenlemesi",
       });
+      setPreviewOnCanvas(showOnCanvas);
+      setPreviewDetailsOpen(!showOnCanvas);
       setPreview(result);
       return await new Promise((resolve) => {
         previewResolver.current = resolve;
@@ -636,6 +704,8 @@ export default function App() {
         );
   const closePreview = (result) => {
     setPreview(null);
+    setPreviewOnCanvas(false);
+    setPreviewDetailsOpen(false);
     setPreviewError("");
     const resolve = previewResolver.current;
     previewResolver.current = null;
@@ -680,11 +750,26 @@ export default function App() {
     }
   };
   const askAssistant = (request) => {
+    if (["design_chat", "design_proposal"].includes(request?.mode)) {
+      openDesign(request);
+      return;
+    }
     setAssistantRequest(request);
     if (request && "selection" in request)
       setSelectionContext(request.selection);
     setAssistantOpen(true);
   };
+  const openDesign = (request = null) => {
+    setMainTab("schema");
+    setDesignWorkspace(true);
+    setAssistantOpen(true);
+    setAssistantRequest(request || { mode: "design_chat" });
+    if (request && "selection" in request)
+      setSelectionContext(request.selection);
+  };
+  const designDocked = designWorkspace && assistantOpen && mainTab === "schema";
+  const canvasPreview =
+    previewOnCanvas && preview?.version === project?.version ? preview : null;
   const running = job && ["queued", "running"].includes(job.status);
   return (
     <div className="studio-app">
@@ -744,7 +829,7 @@ export default function App() {
               <button
                 className="icon-button"
                 aria-label="Son işlemi geri al"
-                disabled={busy || editing || !project.can_undo}
+                disabled={busy || editing || !!preview || !project.can_undo}
                 onClick={() => commit("undo", "", {})}
               >
                 <Undo2 size={18} />
@@ -752,7 +837,7 @@ export default function App() {
               <button
                 className="icon-button"
                 aria-label="Geri alınan işlemi yinele"
-                disabled={busy || editing || !project.can_redo}
+                disabled={busy || editing || !!preview || !project.can_redo}
                 onClick={() => commit("redo", "", {})}
               >
                 <Redo2 size={18} />
@@ -879,7 +964,6 @@ export default function App() {
               ["schema", "Şema"],
               ["tid", "TİD"],
               ["assumptions", "Varsayımlar"],
-              ["design-review", "Tasarım İncelemesi"],
             ].map(([id, label]) => (
               <button
                 key={id}
@@ -911,80 +995,92 @@ export default function App() {
             </p>
           )}
           <div
-            className="main-tab-panel schema-panel"
-            id="panel-schema"
-            role="tabpanel"
-            aria-labelledby="tab-schema"
-            hidden={mainTab !== "schema"}
+            className={
+              "project-workspace" + (designDocked ? " design-docked" : "")
+            }
           >
-            <Workspace
-              key={project.id}
-              {...{ project, commit, busy, error }}
-              onError={setError}
-              onContextChange={setSelectionContext}
-              onEditing={setEditing}
-              history={drawer === "history"}
-              onHistoryClose={() => setDrawer(null)}
-            />
+            <div className="workspace-pages">
+              <div
+                className="main-tab-panel schema-panel"
+                id="panel-schema"
+                role="tabpanel"
+                aria-labelledby="tab-schema"
+                hidden={mainTab !== "schema"}
+              >
+                <Workspace
+                  key={project.id}
+                  {...{ project, commit, busy, error }}
+                  onError={setError}
+                  onContextChange={setSelectionContext}
+                  onEditing={setEditing}
+                  history={drawer === "history"}
+                  onHistoryClose={() => setDrawer(null)}
+                  designDocked={designDocked}
+                  onDesign={() => openDesign()}
+                  onCloseDesign={() => setAssistantOpen(false)}
+                  canvasPreview={canvasPreview}
+                  onPreviewDetails={() => setPreviewDetailsOpen(true)}
+                  onCancelPreview={() => closePreview(false)}
+                />
+              </div>
+              <div
+                className="main-tab-panel"
+                id="panel-tid"
+                role="tabpanel"
+                aria-labelledby="tab-tid"
+                hidden={mainTab !== "tid"}
+              >
+                <TidPanel
+                  key={project.id}
+                  {...{ project, busy, onCommands }}
+                  onAssistant={askAssistant}
+                  onContextChange={setSelectionContext}
+                />
+              </div>
+              <div
+                className="main-tab-panel"
+                id="panel-assumptions"
+                role="tabpanel"
+                aria-labelledby="tab-assumptions"
+                hidden={mainTab !== "assumptions"}
+              >
+                <AssumptionsPanel
+                  key={project.id}
+                  {...{ project, busy, onCommands }}
+                  onAssistant={askAssistant}
+                />
+              </div>
+            </div>
+            {bootstrap && (
+              <AssistantPanel
+                key={project.id}
+                {...{
+                  project,
+                  bootstrap,
+                  actor,
+                  job,
+                  modelSettings,
+                  connectionError,
+                }}
+                busy={busy || !!preview}
+                onCommands={onCommands}
+                onDesignPreview={(...args) => {
+                  setMainTab("schema");
+                  return onCommands(...args, true);
+                }}
+                onDesign={openDesign}
+                designWorkspace={designWorkspace}
+                docked={designDocked}
+                onJob={setJob}
+                open={assistantOpen}
+                onOpenChange={setAssistantOpen}
+                request={assistantRequest}
+                onRequestHandled={() => setAssistantRequest(null)}
+                context={selectionContext}
+                onContextChange={setSelectionContext}
+              />
+            )}
           </div>
-          <div
-            className="main-tab-panel"
-            id="panel-tid"
-            role="tabpanel"
-            aria-labelledby="tab-tid"
-            hidden={mainTab !== "tid"}
-          >
-            <TidPanel
-              key={project.id}
-              {...{ project, busy, onCommands }}
-              onAssistant={askAssistant}
-              onContextChange={setSelectionContext}
-            />
-          </div>
-          <div
-            className="main-tab-panel"
-            id="panel-assumptions"
-            role="tabpanel"
-            aria-labelledby="tab-assumptions"
-            hidden={mainTab !== "assumptions"}
-          >
-            <AssumptionsPanel
-              key={project.id}
-              {...{ project, busy, onCommands }}
-              onAssistant={askAssistant}
-            />
-          </div>
-          <div
-            className="main-tab-panel"
-            id="panel-design-review"
-            role="tabpanel"
-            aria-labelledby="tab-design-review"
-            hidden={mainTab !== "design-review"}
-          >
-            <DesignReviewPanel project={project} onAssistant={askAssistant} />
-          </div>
-          {bootstrap && (
-            <AssistantPanel
-              key={project.id}
-              {...{
-                project,
-                bootstrap,
-                actor,
-                job,
-                busy,
-                onCommands,
-                modelSettings,
-                connectionError,
-              }}
-              onJob={setJob}
-              open={assistantOpen}
-              onOpenChange={setAssistantOpen}
-              request={assistantRequest}
-              onRequestHandled={() => setAssistantRequest(null)}
-              context={selectionContext}
-              onContextChange={setSelectionContext}
-            />
-          )}
         </>
       ) : (
         <main className="welcome">
@@ -1015,12 +1111,15 @@ export default function App() {
           </div>
         </main>
       )}
-      {preview && (
+      {preview && previewDetailsOpen && (
         <Drawer
           title="Değişiklik önizlemesi"
           className="centered-dialog preview-dialog"
           onClose={() => {
-            if (!busy) closePreview(false);
+            if (!busy) {
+              if (previewOnCanvas) setPreviewDetailsOpen(false);
+              else closePreview(false);
+            }
           }}
         >
           <ChangePreview

@@ -163,6 +163,21 @@
   min-height: 0;
   overflow: hidden;
 }
+.project-workspace {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  flex: 1;
+  min-height: 0;
+}
+.workspace-pages {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.project-workspace.design-docked {
+  grid-template-columns: minmax(0, 1fr) clamp(335px, 30vw, 460px);
+}
 .schema-panel {
   display: flex;
   flex-direction: column;
@@ -399,26 +414,6 @@
   font-size: 11px;
   color: #7b8d94;
 }
-.design-review-workspace {
-  height: 100%;
-  overflow: auto;
-}
-.design-review-agenda {
-  max-width: 980px;
-  margin: 0 auto;
-  padding: 20px 24px;
-}
-.design-review-agenda h2 {
-  margin: 0 0 16px;
-  color: #183c48;
-  font-size: 16px;
-}
-.design-review-agenda h3 {
-  margin: 5px 0 10px;
-  font-size: 15px;
-  line-height: 1.5;
-  overflow-wrap: anywhere;
-}
 .design-review-card {
   margin-top: 12px;
   padding: 12px;
@@ -646,6 +641,48 @@
 .assistant-window.expanded {
   width: min(780px, calc(100vw - 40px));
   height: calc(100dvh - 125px);
+}
+.assistant-window.docked {
+  position: relative;
+  inset: auto;
+  z-index: auto;
+  width: auto;
+  height: auto;
+  max-width: none;
+  min-width: 0;
+  border-width: 0 0 0 1px;
+  border-radius: 0;
+  box-shadow: none;
+}
+.design-turn-point {
+  margin: 12px 0;
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: #f2f7f7;
+}
+.design-turn-point b {
+  color: #30545c;
+}
+.design-reply-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 8px;
+}
+@media (max-width: 899px) {
+  .project-workspace.design-docked {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-rows: minmax(135px, 1fr) minmax(215px, 1fr);
+  }
+  .assistant-window.docked {
+    border-width: 1px 0 0;
+  }
+  .assistant-window.docked .chat-composer {
+    padding: 8px 12px;
+  }
+  .assistant-window.docked .chat-model {
+    padding: 5px 12px;
+  }
 }
 .assistant-window > header {
   display: flex;
