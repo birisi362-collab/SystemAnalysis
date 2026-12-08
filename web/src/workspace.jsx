@@ -387,7 +387,7 @@ function Workspace({
           />
           {error && (
             <div className="banner error" role="alert">
-              {error}
+              {readableText(error, project)}
               <button
                 className="icon-button"
                 aria-label="Mesajı kapat"
@@ -402,7 +402,7 @@ function Workspace({
               className="active-topic"
               open={!selection || draft?.mode === "proposal"}
             >
-              <summary>{active.title}</summary>
+              <summary>{readableText(active.title, project)}</summary>
               <TopicPanel
                 key={active.id}
                 {...{ project, draft, setDraft, busy }}
@@ -798,7 +798,7 @@ export default function App() {
           )}
           <span>
             {job.mode === "fixture" ? "Çevrimdışı örnek · " : ""}
-            {connectionError || job.message}
+            {readableText(connectionError || job.message, project)}
             <JobProgress job={job} online={!connectionError} />
           </span>
           {running && (
@@ -1066,7 +1066,7 @@ export default function App() {
           title="Değerlendirme ayrıntıları"
           onClose={() => setDrawer(null)}
         >
-          <ReviewDiagnostics job={job} />
+          <ReviewDiagnostics job={job} project={project} />
         </Drawer>
       )}
     </div>

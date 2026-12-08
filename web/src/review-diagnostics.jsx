@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from "react";
+import { readableText } from "./review-labels.js";
 import { api } from "./workspace-ui.jsx";
 import { reviewSectionStatus, reviewSectionCounts } from "./review-status.js";
 import { tokenValue, tokenTotal, callPhase } from "./transport-metrics.js";
@@ -6,7 +7,7 @@ import { tokenValue, tokenTotal, callPhase } from "./transport-metrics.js";
 const format = (value) =>
   Number.isFinite(value) ? value.toLocaleString("tr-TR") : "Kayıt yok";
 
-function TransportCall({ call, index }) {
+function TransportCall({ call, index, project }) {
   return (
     <div className="review-call">
       <h4>
@@ -40,7 +41,8 @@ function TransportCall({ call, index }) {
       )}
       {call.header_seconds !== undefined && (
         <p>
-          HTTP başlıklarının alınmasına kadar: {format(call.header_seconds)} saniye
+          HTTP başlıklarının alınmasına kadar: {format(call.header_seconds)}{" "}
+          saniye
         </p>
       )}
       {call.http_seconds !== undefined && (
@@ -58,7 +60,10 @@ function TransportCall({ call, index }) {
             ["first_content_seconds", "İlk görünür yanıt"],
           ].map(([key, label]) => (
             <p key={key}>
-              {label}: {Number.isFinite(call[key]) ? `${format(call[key])} saniye` : "Alınmadı"}
+              {label}:{" "}
+              {Number.isFinite(call[key])
+                ? `${format(call[key])} saniye`
+                : "Alınmadı"}
             </p>
           ))}
         </>
@@ -71,7 +76,7 @@ function TransportCall({ call, index }) {
       {call.exception_type && <p>Bağlantı hata türü: {call.exception_type}</p>}
       {call.transport_message && (
         <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-          {call.transport_message}
+          {readableText(call.transport_message, project)}
         </pre>
       )}
       {call.error_code && <p>Uygulama kodu: {call.error_code}</p>}
@@ -92,7 +97,7 @@ function TransportCall({ call, index }) {
         <>
           <b>Sağlayıcının açıklaması</b>
           <pre style={{ whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-            {call.provider_message}
+            {readableText(call.provider_message, project)}
           </pre>
         </>
       )}
@@ -100,7 +105,7 @@ function TransportCall({ call, index }) {
   );
 }
 
-export function ReviewDiagnostics({ job }) {
+export function ReviewDiagnostics({ job, project }) {
   const [detail, setDetail] = useState(null),
     [error, setError] = useState("");
   useEffect(() => {
@@ -137,7 +142,7 @@ export function ReviewDiagnostics({ job }) {
   const report = detail.review_report;
   return (
     <div className="drawer-body review-diagnostics">
-      <p>{detail.message}</p>
+      <p>{readableText(detail.message, project)}</p>
       {detail.mode !== "assistant" && (
         <p>
           Bu ekran incelemenin kapsamını ve model yanıtının kabul durumunu
@@ -195,7 +200,7 @@ export function ReviewDiagnostics({ job }) {
         <section>
           <h3>Model bağlantısı ve HTTP denemeleri</h3>
           {detail.transport_calls.map((call, i) => (
-            <TransportCall key={i} call={call} index={i} />
+            <TransportCall key={i} call={call} index={i} project={project} />
           ))}
         </section>
       )}
@@ -205,9 +210,12 @@ export function ReviewDiagnostics({ job }) {
           {report.sections.map((section, index) => (
             <details key={index}>
               <summary>
-                Kapsam: {section.label} · {reviewSectionStatus(section)}
+                Kapsam: {readableText(section.label, project)} ·{" "}
+                {reviewSectionStatus(section)}
               </summary>
-              {section.message && <p>{section.message}</p>}
+              {section.message && (
+                <p>{readableText(section.message, project)}</p>
+              )}
               {section.error_code && (
                 <p>
                   Hata kodu: <code>{section.error_code}</code>
@@ -239,7 +247,10 @@ export function ReviewDiagnostics({ job }) {
                     </p>
                   )}
                   {call.provider_message && (
-                    <p>Sağlayıcının açıklaması: {call.provider_message}</p>
+                    <p>
+                      Sağlayıcının açıklaması:{" "}
+                      {readableText(call.provider_message, project)}
+                    </p>
                   )}
                 </div>
               ))}
@@ -256,14 +267,17 @@ export function ReviewDiagnostics({ job }) {
           </p>
           {report.excluded.map((item, index) => (
             <details key={index}>
-              <summary>{item.title}</summary>
-              <p>{item.message}</p>
+              <summary>{readableText(item.title, project)}</summary>
+              <p>{readableText(item.message, project)}</p>
               <p>
-                {item.section} · <code>{item.code}</code>
+                {readableText(item.section, project)} · <code>{item.code}</code>
               </p>
               <details>
-                <summary>Teknik ayrıntı ve model çıktısı</summary>
-                <pre>{JSON.stringify(item, null, 2)}</pre>
+                <summary>Ret nedenleri</summary>
+                {item.problems?.map((problem, i) => (
+                  <p key={i}>{readableText(problem.message, project)}</p>
+                ))}
+                {item.detail && <p>{readableText(item.detail, project)}</p>}
               </details>
             </details>
           ))}
@@ -272,7 +286,7 @@ export function ReviewDiagnostics({ job }) {
       {detail.failure_detail && (
         <details>
           <summary>Uygulama hata ayrıntısı</summary>
-          <pre>{JSON.stringify(detail.failure_detail, null, 2)}</pre>
+          <p>{readableText(detail.failure_detail.message, project)}</p>
         </details>
       )}
       <p className="micro">

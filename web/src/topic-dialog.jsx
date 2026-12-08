@@ -1,6 +1,11 @@
 import React, { useState } from "react";
 import { ArrowRight, ArrowUpRight, Pencil } from "lucide-react";
-import { sourceName, objectName, readableText } from "./review-labels.js";
+import {
+  componentName,
+  sourceName,
+  objectName,
+  readableText,
+} from "./review-labels.js";
 import {
   relevantObjects,
   topicPresentation,
@@ -33,7 +38,7 @@ function TopicDiagram({ project, topic, onSelect, onEdit, busy }) {
       className="mini-component"
       onClick={() => onSelect({ kind: "component", id })}
     >
-      {a.components.find((c) => c.id === id)?.name || "Bileşen bulunamadı"}
+      {componentName(a.components.find((c) => c.id === id))}
     </button>
   );
   return (
@@ -98,9 +103,9 @@ function SourceCards({
   return (
     <div className="topic-sources">
       {ids.map((id) => {
-        const source = (project.state.source_catalog || project.original.source_catalog).find(
-          (s) => s.requirement_id === id,
-        );
+        const source = (
+          project.state.source_catalog || project.original.source_catalog
+        ).find((s) => s.requirement_id === id);
         if (!source)
           return (
             <p key={id} className="notice amber">
@@ -297,12 +302,14 @@ function TopicDecision({ project, topic, finding, commit, busy, onClose }) {
               ? "Kayıt kontrolü giderildi"
               : decisionLabels[decision.status] || "İncelendi"}
           </summary>
-          <p>{decision.note}</p>
+          <p>{readableText(decision.note, project)}</p>
           <small>
             {decision.actor} · {new Date(decision.at).toLocaleString("tr-TR")}
           </small>
           {topic.status === "reopened" && (
-            <p className="amber-text">{decision.stale_reason}</p>
+            <p className="amber-text">
+              {readableText(decision.stale_reason, project)}
+            </p>
           )}
           {topic.completion_note && <p>{topic.completion_note}</p>}
         </details>
@@ -360,7 +367,9 @@ export function TopicDialog({
           <h3>
             <span>1</span> Neyi netleştirmeliyim?
           </h3>
-          <p className="topic-purpose">{readableText(presentation.reason, project)}</p>
+          <p className="topic-purpose">
+            {readableText(presentation.reason, project)}
+          </p>
           {finding && (
             <details className="model-note">
               <summary>Bu konu neden önerildi?</summary>
@@ -452,9 +461,9 @@ export function TopicDialog({
             <summary>Kontrol ayrıntıları ({topic.checks.length})</summary>
             {topic.checks.map((i) => (
               <div className="plain-card" key={i.key}>
-                <strong>{i.title}</strong>
-                <p>{i.explanation}</p>
-                <p>{i.suggestion}</p>
+                <strong>{readableText(i.title, project)}</strong>
+                <p>{readableText(i.explanation, project)}</p>
+                <p>{readableText(i.suggestion, project)}</p>
                 <code>{i.code}</code>
               </div>
             ))}

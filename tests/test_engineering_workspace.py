@@ -472,6 +472,34 @@ class EngineeringTests(unittest.TestCase):
         self.assertEqual(restored.json()['project']['state'],self.p['state'])
         self.assertEqual(restored.json()['project']['original'],self.p['original'])
 
+    def test_readable_exports_keep_generated_references_in_the_machine_model(self):
+        raw = baseline('Sayaç ölçüm bilgisini ekrana aktarır.')
+        source_id = 'R-14abad123456'
+        edge_id = 'if_aabbccdd'
+        raw = json.loads(json.dumps(raw).replace('G-01', source_id).replace('E1', edge_id))
+        raw['architecture']['components'][0]['name'] = 'Sayaç'
+        raw['architecture']['components'][1]['name'] = 'Ekran'
+        raw['architecture']['assumptions'] = [f'{edge_id} için {source_id} geçerli.']
+        path = self.root / 'generated-references.json'
+        path.write_text(json.dumps(raw), encoding='utf-8')
+        project = self.store.import_run(path)
+        url = f"/api/projects/{project['id']}"
+        archive = self.client.get(url + '/export')
+        self.assertEqual(archive.status_code, 200)
+        with zipfile.ZipFile(io.BytesIO(archive.content)) as exported:
+            report = exported.read('report.html').decode()
+            plain = exported.read('TID_calisma.txt').decode('utf-8-sig')
+            document = Document(io.BytesIO(exported.read('TID_calisma.docx')))
+            for text in (report, plain, '\n'.join(p.text for p in document.paragraphs)):
+                self.assertIn('Satır 1', text)
+                self.assertNotIn(source_id, text)
+                self.assertNotIn(edge_id, text)
+            self.assertIn('Sayaç → Ekran · RS-422', report)
+            machine = json.loads(exported.read('analysis_result.json'))
+            self.assertEqual(machine['source_catalog'][0]['requirement_id'], source_id)
+            self.assertEqual(machine['architecture']['connections'][0]['id'], edge_id)
+            self.assertEqual(machine['architecture']['assumptions'], raw['architecture']['assumptions'])
+
     def test_assistant_answer_and_proposal_do_not_mutate_until_preview_applied(self):
         job,turn,prompt=self.ask(dict(answer='TİD maddesi için bir öneri hazırladım.',commands=[self.source()],citations=[]))
         self.assertEqual(job['status'],'completed',job)

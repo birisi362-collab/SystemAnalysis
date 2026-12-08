@@ -1,22 +1,7 @@
 """Engineering findings only; unlinked document text never creates work."""
 from copy import deepcopy
-import re
 from .decision_dependencies import fingerprint, dependency_snapshot, dependency_reason, normalized
-
-
-def source_labels(catalog):
-    labels = {}
-    for n, source in enumerate(catalog, 1):
-        location = ', '.join(x.replace('line:', 'Satır ').replace('page:', 'Sayfa ').replace('paragraph:', 'Paragraf ').replace('table:', 'Tablo ').replace('row:', 'Satır ').replace('/', ' · ') for x in source.get('locations', []))
-        labels[source['requirement_id']] = ' · '.join(x for x in [source.get('original_id'), location or f'Kaynak {n}'] if x)
-    return labels
-
-
-def readable(text, labels):
-    if not text or not labels:
-        return text or ''
-    pattern = r'(?<![\w-])('+'|'.join(re.escape(x) for x in sorted(labels,key=len,reverse=True))+r')(?![\w-])'
-    return re.sub(pattern, lambda m: labels[m[0]], text)
+from .presentation_labels import object_labels, presentation_formatter, readable, source_labels
 
 
 def proposal_context(architecture, finding):
@@ -38,12 +23,8 @@ def proposal_context(architecture, finding):
 def build_topics(final, issues, decisions):
     # Compatibility argument: automatic checks no longer create engineering tasks.
     architecture = final.architecture.model_dump()
-    objects = {o['id']: o for o in architecture['components'] + architecture['connections']}
     labels = source_labels(final.source_catalog)
-    def name(oid):
-        obj = objects.get(oid, {})
-        return obj.get('name') or (f"{objects.get(obj.get('source'), {}).get('name', 'Kaldırılmış öğe')} → {objects.get(obj.get('target'), {}).get('name', 'Kaldırılmış öğe')}" if 'source' in obj else 'Kaldırılmış öğe')
-    display = {**labels, **{oid: name(oid) for oid in objects}}
+    display = presentation_formatter({**object_labels(architecture), **labels})
     topics = []
     for finding in final.analysis.findings:
         f = finding.model_dump()
@@ -63,8 +44,8 @@ def build_topics(final, issues, decisions):
         snapshot['finding'] = content
         decision = deepcopy(decisions.get('topic:'+tid) or decisions.get('finding:'+finding.id))
         topics.append(dict(id=tid, finding_id=finding.id, kind='engineering', origin='engineering', active=True,
-            title=readable(finding.title, display), description=readable(finding.description, display),
-            suggestion=readable(finding.recommended_action, display), object_ids=list(context),
+            title=display(finding.title), description=display(finding.description),
+            suggestion=display(finding.recommended_action), object_ids=list(context),
             primary_object_ids=finding.related_component_ids+finding.related_connection_ids,
             source_ids=source_ids, primary_source_ids=source_ids, checks=[], dependency_kind='finding',
             context_label=' · '.join(labels.get(s, s) for s in source_ids), fingerprint=fingerprint(snapshot),

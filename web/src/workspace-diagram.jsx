@@ -24,7 +24,11 @@ import {
 } from "lucide-react";
 import { Button, cats, types } from "./workspace-ui.jsx";
 import { connectionLanes, connectionPorts } from "./connection-routing.js";
-import { readableText } from "./review-labels.js";
+import {
+  componentName,
+  connectionName,
+  readableText,
+} from "./review-labels.js";
 import { ArchitectureEdge } from "./workspace-edge.jsx";
 
 function ComponentNode({ id, data, selected }) {
@@ -218,6 +222,7 @@ export function WorkspaceDiagram({
       selected: selection?.kind === "component" && selection.id === n.id,
       data: {
         ...n.data,
+        name: n.data.name ? componentName(n.data) : "",
         ports: ports.byNode.get(n.id),
         highlight: focused.has(n.id),
         dim: focused.size > 0 && !focused.has(n.id),
@@ -245,7 +250,11 @@ export function WorkspaceDiagram({
                 : e.type === "power"
                   ? "#bc8640"
                   : "#768b9c";
-      const caption = readableText(e.protocol || e.label || types[e.type] || "Bağlantı", project);
+      const caption = readableText(
+        e.protocol || e.label || types[e.type] || "Bağlantı",
+        project,
+      );
+      const description = `${connectionName(e, architecture.components, false)} · ${caption}`;
       return {
         ...e,
         type: "architecture",
@@ -253,7 +262,7 @@ export function WorkspaceDiagram({
         data: {
           lane: { ...lanes.get(e.id), separatedPorts: true },
           bidirectional: e.direction === "bidirectional",
-          description: `${architecture.components.find((c) => c.id === e.source)?.name} ${e.direction === "bidirectional" ? "↔" : "→"} ${architecture.components.find((c) => c.id === e.target)?.name}: ${caption}`,
+          description,
           onSelect: (id) => onSelect({ kind: "connection", id }),
         },
         label:
@@ -278,7 +287,7 @@ export function WorkspaceDiagram({
             ? { type: MarkerType.ArrowClosed, color }
             : undefined,
         interactionWidth: 30,
-        ariaLabel: `${architecture.components.find((c) => c.id === e.source)?.name} ${e.direction === "bidirectional" ? "↔" : "→"} ${architecture.components.find((c) => c.id === e.target)?.name}: ${caption}`,
+        ariaLabel: description,
       };
     });
   return (

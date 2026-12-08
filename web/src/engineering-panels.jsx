@@ -1,7 +1,13 @@
 import React, { useEffect, useState, useRef } from "react";
 import { Button, Field, api, uid } from "./workspace-ui.jsx";
 import { ObjectFields } from "./workspace-panels.jsx";
-import { objectName, sourceName, readableText } from "./review-labels.js";
+import {
+  componentName,
+  connectionName,
+  objectName,
+  sourceName,
+  readableText,
+} from "./review-labels.js";
 import {
   MessageCircle,
   Minus,
@@ -52,30 +58,39 @@ const fields = {
   original_id: "Doküman numarası",
   impact_review: "Yeniden inceleme seçimi",
 };
-const display = (value) =>
-  value == null
-    ? "—"
-    : typeof value === "object" && !Array.isArray(value)
-      ? value.action === "review"
-        ? "Yeniden değerlendir"
-        : value.action === "keep"
-          ? "Yeniden değerlendirmeye gerek yok"
-          : "—"
-      : typeof value === "boolean"
-        ? value
-          ? "Evet"
-          : "Hayır"
-        : Array.isArray(value)
-          ? value
-              .map((x) =>
-                typeof x === "object"
-                  ? `${x.requirement_id}: ${x.quote || ""}`
-                  : x,
-              )
-              .join("\n") || "—"
-          : assumptionStates[value] ||
-            { linked: "İlgili öğeler", project: "Proje genelinde" }[value] ||
-            String(value);
+function display(value, field, project) {
+  if (value == null) return "—";
+  if (field === "source" || field === "target")
+    return objectName(project, value);
+  if (field === "evidence")
+    return (
+      value
+        .map(({ requirement_id, quote }) =>
+          [sourceName(project, requirement_id), quote]
+            .filter(Boolean)
+            .join(" · "),
+        )
+        .join("\n") || "—"
+    );
+  if (field === "source_ids")
+    return value.map((id) => sourceName(project, id)).join("\n") || "—";
+  if (field.endsWith("_ids"))
+    return value.map((id) => objectName(project, id)).join("\n") || "—";
+  if (field === "impact_review")
+    return (
+      {
+        review: "Yeniden değerlendir",
+        keep: "Yeniden değerlendirmeye gerek yok",
+      }[value.action] || "—"
+    );
+  if (typeof value === "boolean") return value ? "Evet" : "Hayır";
+  if (field === "original_id") return readableText(String(value));
+  return (
+    assumptionStates[value] ||
+    { linked: "İlgili öğeler", project: "Proje genelinde" }[value] ||
+    readableText(String(value), project)
+  );
+}
 
 export function ChangePreview({
   preview,
@@ -91,6 +106,15 @@ export function ChangePreview({
   const [reviews, setReviews] = useState(preview.assumption_reviews || {});
   const [showAll, setShowAll] = useState(false);
   const candidates = preview.assumption_review_candidates || [];
+  const previewComponents = [
+    ...preview.changes
+      .filter((change) => change.kind === "component" && change.after)
+      .map((change) => change.after),
+    ...project.state.architecture.components,
+    ...preview.changes
+      .filter((change) => change.kind === "component" && change.before)
+      .map((change) => change.before),
+  ];
   const reviewDirty =
     JSON.stringify(reviews) !==
     JSON.stringify(preview.assumption_reviews || {});
@@ -109,7 +133,7 @@ export function ChangePreview({
       </p>
       {(error || stale) && (
         <p className="banner error" role="alert">
-          {error ||
+          {readableText(error, project) ||
             "Proje bu önizlemeden sonra değişti. Kapatıp güncel kayıt üzerinden yeniden hazırlayın."}
         </p>
       )}
@@ -152,13 +176,13 @@ export function ChangePreview({
             .filter((r) => showAll || r.affected || reviews[r.id])
             .map((r) => (
               <fieldset key={r.id}>
-                <legend>{r.text}</legend>
+                <legend>{readableText(r.text, project)}</legend>
                 <p>
                   <span className={"status-tag " + r.status}>
                     {assumptionStates[r.status]}
                   </span>{" "}
                   <small>
-                    {r.reason ||
+                    {readableText(r.reason, project) ||
                       "İlgili teknik dayanakta otomatik olarak değişiklik saptanmadı."}
                   </small>
                 </p>
@@ -199,12 +223,15 @@ export function ChangePreview({
           <strong>
             {kinds[c.kind]} ·{" "}
             {c.kind === "assumption"
-              ? c.after?.text || c.before?.text
+              ? readableText(c.after?.text || c.before?.text, project)
               : c.kind === "requirement"
-                ? c.after?.original_id ||
-                  c.before?.original_id ||
+                ? readableText(c.after?.original_id || c.before?.original_id) ||
                   sourceName(project, c.id)
-                : c.after?.name || c.before?.name || objectName(project, c.id)}
+                : c.kind === "connection"
+                  ? connectionName(c.after || c.before, previewComponents)
+                  : c.kind === "component"
+                    ? componentName(c.after || c.before)
+                    : objectName(project, c.id)}
           </strong>
           <span className="badge">
             {!c.before
@@ -248,19 +275,11 @@ export function ChangePreview({
                 <b>{label}</b>
                 <div>
                   <small>Önce</small>
-                  <p>
-                    {c.kind === "requirement"
-                      ? display(c.before?.[key])
-                      : readableText(display(c.before?.[key]), project)}
-                  </p>
+                  <p>{display(c.before?.[key], key, project)}</p>
                 </div>
                 <div>
                   <small>Sonra</small>
-                  <p>
-                    {c.kind === "requirement"
-                      ? display(c.after?.[key])
-                      : readableText(display(c.after?.[key]), project)}
-                  </p>
+                  <p>{display(c.after?.[key], key, project)}</p>
                 </div>
               </div>
             ))}
@@ -275,10 +294,14 @@ export function ChangePreview({
           <div className="change-card" key={i}>
             <strong>
               {c.action === "upsert_assumption"
-                ? c.value.text
-                : c.value?.name ||
-                  sourceName(project, c.value?.requirement_id) ||
-                  "Yeni kayıt"}
+                ? readableText(c.value.text, project)
+                : c.action === "upsert_connection"
+                  ? connectionName(c.value, previewComponents)
+                  : c.action === "upsert_component"
+                    ? componentName(c.value)
+                    : c.value?.requirement_id
+                      ? sourceName(project, c.value.requirement_id)
+                      : "Düzenlenecek kayıt"}
             </strong>
             {c.action === "upsert_source" && (
               <>
@@ -303,6 +326,7 @@ export function ChangePreview({
             )}
             {["upsert_component", "upsert_connection"].includes(c.action) && (
               <ObjectFields
+                project={project}
                 kind={
                   c.action === "upsert_component" ? "component" : "connection"
                 }
@@ -334,7 +358,7 @@ export function ChangePreview({
                 </Field>
                 <Field label="Varsayım">
                   <textarea
-                    value={c.value.text}
+                    value={readableText(c.value.text, project)}
                     onChange={(e) =>
                       setValue(i, { ...c.value, text: e.target.value })
                     }
@@ -342,7 +366,7 @@ export function ChangePreview({
                 </Field>
                 <Field label="Karar gerekçesi">
                   <textarea
-                    value={c.value.note || ""}
+                    value={readableText(c.value.note, project)}
                     onChange={(e) =>
                       setValue(i, { ...c.value, note: e.target.value })
                     }
@@ -403,7 +427,7 @@ export function TidPanel({
     ? project.original.source_catalog
     : project.state.source_catalog;
   const visible = sources.filter((s) =>
-    `${s.requirement_id} ${s.text} ${s.section || ""} ${s.original_id || ""}`
+    `${sourceName(project, s.requirement_id, original)} ${s.text} ${s.section || ""}`
       .toLocaleLowerCase("tr")
       .includes(query.toLocaleLowerCase("tr")),
   );
@@ -576,7 +600,7 @@ export function TidPanel({
               </Field>
               <Field label="Doküman numarası (isteğe bağlı)">
                 <input
-                  value={edit.value.original_id || ""}
+                  value={readableText(edit.value.original_id)}
                   onChange={(e) => set("original_id", e.target.value || null)}
                 />
               </Field>
@@ -640,7 +664,9 @@ export function TidPanel({
                         onClick={() => setSelected(s.requirement_id)}
                         onFocus={() => setSelected(s.requirement_id)}
                       >
-                        {s.original_id && <small>{s.original_id}</small>}
+                        <small>
+                          {sourceName(project, s.requirement_id, original)}
+                        </small>
                         <p>{s.text}</p>
                       </div>
                     ))}
@@ -745,6 +771,13 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
       setEdit(null);
     }
   };
+  const matchingRecords = records.filter(
+    (record) =>
+      matches(record, filter) &&
+      readableText(record.text, project)
+        .toLocaleLowerCase("tr")
+        .includes(query.toLocaleLowerCase("tr")),
+  );
   const links = (r) => [
     ...r.component_ids.map((id) => objectName(project, id)),
     ...r.connection_ids.map((id) => objectName(project, id)),
@@ -804,7 +837,7 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
               <textarea
                 required
                 rows={3}
-                value={edit.value.text}
+                value={readableText(edit.value.text, project)}
                 onChange={(e) => set("text", e.target.value)}
               />
             </Field>
@@ -837,13 +870,13 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
             <Field label="Karar gerekçesi">
               <textarea
                 required={edit.value.status !== "pending"}
-                value={edit.value.note}
+                value={readableText(edit.value.note, project)}
                 onChange={(e) => set("note", e.target.value)}
               />
             </Field>
             <Field label="Doğru bilgi veya alternatif (varsa)">
               <textarea
-                value={edit.value.alternative}
+                value={readableText(edit.value.alternative, project)}
                 onChange={(e) => set("alternative", e.target.value)}
               />
             </Field>
@@ -851,7 +884,7 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
               <summary>Varsayım gerekçesi ve ilgili öğeler</summary>
               <Field label="Varsayımın gerekçesi">
                 <textarea
-                  value={edit.value.rationale}
+                  value={readableText(edit.value.rationale, project)}
                   onChange={(e) => set("rationale", e.target.value)}
                 />
               </Field>
@@ -859,7 +892,7 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
                 label="İlgili bileşenler"
                 values={project.state.architecture.components.map((s) => ({
                   id: s.id,
-                  label: s.name,
+                  label: componentName(s),
                 }))}
                 selected={edit.value.component_ids}
                 onChange={(v) => set("component_ids", v)}
@@ -926,110 +959,99 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
           </form>
         )}
         <div className="assumption-list">
-          {records
-            .filter(
-              (r) =>
-                matches(r, filter) &&
-                r.text
-                  .toLocaleLowerCase("tr")
-                  .includes(query.toLocaleLowerCase("tr")),
-            )
-            .map((r) => (
-              <article className="assumption-card" key={r.id}>
-                <div className="assumption-card-heading">
-                  <h2>{r.text}</h2>
-                  <span className={"status-tag " + r.status}>
-                    {assumptionStates[r.status]}
-                  </span>
-                </div>
-                {r.stale && (
-                  <p className="notice amber">
-                    <b>Yeniden inceleme gerekli</b>
-                    <br />
-                    {r.stale_reason}
-                    <br />
-                    <small>Önceki karar: {assumptionStates[r.status]}</small>
-                  </p>
+          {matchingRecords.map((r) => (
+            <article className="assumption-card" key={r.id}>
+              <div className="assumption-card-heading">
+                <h2>{readableText(r.text, project)}</h2>
+                <span className={"status-tag " + r.status}>
+                  {assumptionStates[r.status]}
+                </span>
+              </div>
+              {r.stale && (
+                <p className="notice amber">
+                  <b>Yeniden inceleme gerekli</b>
+                  <br />
+                  {readableText(r.stale_reason, project)}
+                  <br />
+                  <small>Önceki karar: {assumptionStates[r.status]}</small>
+                </p>
+              )}
+              {r.rationale && (
+                <p className="assumption-rationale">
+                  {readableText(r.rationale, project)}
+                </p>
+              )}
+              <div className="linked-items">
+                {links(r).map((name, i) => (
+                  <span key={i}>{name}</span>
+                ))}
+                {r.scope === "project" && <span>Proje genelinde</span>}
+                {!links(r).length && r.scope !== "project" && (
+                  <small>İlgili öğe belirtilmemiş</small>
                 )}
-                {r.rationale && (
-                  <p className="assumption-rationale">{r.rationale}</p>
-                )}
-                <div className="linked-items">
-                  {links(r).map((name, i) => (
-                    <span key={i}>{name}</span>
-                  ))}
-                  {r.scope === "project" && <span>Proje genelinde</span>}
-                  {!links(r).length && r.scope !== "project" && (
-                    <small>İlgili öğe belirtilmemiş</small>
-                  )}
-                </div>
-                {r.note && (
-                  <p>
-                    <b>Karar gerekçesi:</b> {r.note}
-                  </p>
-                )}
-                {r.alternative && (
-                  <p>
-                    <b>Doğru bilgi / alternatif:</b> {r.alternative}
-                  </p>
-                )}
-                {r.actor && (
-                  <small>
-                    {r.actor}
-                    {r.at ? " · " + new Date(r.at).toLocaleString("tr-TR") : ""}
-                  </small>
-                )}
-                {r.impact_review?.action && (
-                  <p className="micro">
-                    {r.impact_review.action === "keep"
-                      ? "Son değişiklik için yeniden değerlendirmeye gerek olmadığı belirtildi."
-                      : "Mühendis yeniden değerlendirme istedi."}{" "}
-                    {r.impact_review.actor}
-                  </p>
-                )}
-                <div className="engineering-actions">
+              </div>
+              {r.note && (
+                <p>
+                  <b>Karar gerekçesi:</b> {readableText(r.note, project)}
+                </p>
+              )}
+              {r.alternative && (
+                <p>
+                  <b>Doğru bilgi / alternatif:</b>{" "}
+                  {readableText(r.alternative, project)}
+                </p>
+              )}
+              {r.actor && (
+                <small>
+                  {r.actor}
+                  {r.at ? " · " + new Date(r.at).toLocaleString("tr-TR") : ""}
+                </small>
+              )}
+              {r.impact_review?.action && (
+                <p className="micro">
+                  {r.impact_review.action === "keep"
+                    ? "Son değişiklik için yeniden değerlendirmeye gerek olmadığı belirtildi."
+                    : "Mühendis yeniden değerlendirme istedi."}{" "}
+                  {r.impact_review.actor}
+                </p>
+              )}
+              <div className="engineering-actions">
+                <Button
+                  disabled={busy || !!edit}
+                  onClick={() => start(r, "accepted")}
+                >
+                  Kabul et
+                </Button>
+                <Button
+                  className="danger"
+                  disabled={busy || !!edit}
+                  onClick={() => start(r, "rejected")}
+                >
+                  Reddet
+                </Button>
+                <Button disabled={busy || !!edit} onClick={() => start(r)}>
+                  Düzenle
+                </Button>
+                {r.status !== "pending" && (
                   <Button
                     disabled={busy || !!edit}
-                    onClick={() => start(r, "accepted")}
+                    onClick={() =>
+                      onAssistant({
+                        mode: "assumption",
+                        selection: { assumption_id: r.id },
+                        message:
+                          "Seçili varsayım kararının şema ve TİD üzerindeki etkilerini incele. Gerekli değişiklikleri öner.",
+                      })
+                    }
                   >
-                    Kabul et
+                    Şema ve TİD etkilerini öner
                   </Button>
-                  <Button
-                    className="danger"
-                    disabled={busy || !!edit}
-                    onClick={() => start(r, "rejected")}
-                  >
-                    Reddet
-                  </Button>
-                  <Button disabled={busy || !!edit} onClick={() => start(r)}>
-                    Düzenle
-                  </Button>
-                  {r.status !== "pending" && (
-                    <Button
-                      disabled={busy || !!edit}
-                      onClick={() =>
-                        onAssistant({
-                          mode: "assumption",
-                          selection: { assumption_id: r.id },
-                          message:
-                            "Seçili varsayım kararının şema ve TİD üzerindeki etkilerini incele. Gerekli değişiklikleri öner.",
-                        })
-                      }
-                    >
-                      Şema ve TİD etkilerini öner
-                    </Button>
-                  )}
-                </div>
-              </article>
-            ))}
+                )}
+              </div>
+            </article>
+          ))}
         </div>
-        {!records.some(
-          (r) =>
-            matches(r, filter) &&
-            r.text
-              .toLocaleLowerCase("tr")
-              .includes(query.toLocaleLowerCase("tr")),
-        ) && (
+        {!matchingRecords.length && (
           <div className="empty-state">
             Bu görünümde varsayım yok. Diğer filtrelerden kararları
             inceleyebilirsiniz.
@@ -1209,7 +1231,9 @@ export function AssistantPanel({
             <article className="chat-turn" key={t.id}>
               <div className="chat-question">
                 <small>{t.actor}</small>
-                <p className="preserve-text">{readableText(t.message, project)}</p>
+                <p className="preserve-text">
+                  {readableText(t.message, project)}
+                </p>
               </div>
               {t.result ? (
                 <div className="chat-answer">
@@ -1228,9 +1252,7 @@ export function AssistantPanel({
                           : "Çalışma TİD’i"}{" "}
                         ·{" "}
                         {c.document === "original"
-                          ? project.original.source_catalog.find(
-                              (source) => source.requirement_id === c.source_id,
-                            )?.original_id || sourceName(project, c.source_id, true)
+                          ? sourceName(project, c.source_id, true)
                           : sourceName(project, c.source_id)}
                       </b>
                       <p>{c.quote}</p>
@@ -1302,6 +1324,7 @@ export function AssistantPanel({
               )}
               {diagnosticsId === t.id && !t.imported && (
                 <ReviewDiagnostics
+                  project={project}
                   job={{
                     id: t.id,
                     status: job?.id === t.id ? job.status : t.status,
@@ -1313,7 +1336,7 @@ export function AssistantPanel({
         </div>
         {(error || (job?.mode === "assistant" && connectionError)) && (
           <p className="banner error" role="alert">
-            {error || connectionError}
+            {readableText(error || connectionError, project)}
           </p>
         )}
         <form className="chat-composer" onSubmit={send}>
@@ -1334,10 +1357,19 @@ export function AssistantPanel({
             </div>
           )}
           {contextLabel && (
-            <div className="context-chip" title={contextLabel}>
+            <div
+              className="context-chip"
+              title={
+                context?.quote
+                  ? contextLabel
+                  : readableText(contextLabel, project)
+              }
+            >
               <span>
                 {context?.quote ? "Seçilen metin: " : "Bağlam: "}
-                {contextLabel}
+                {context?.quote
+                  ? contextLabel
+                  : readableText(contextLabel, project)}
               </span>
               <button
                 type="button"
@@ -1355,10 +1387,14 @@ export function AssistantPanel({
             maxLength={8000}
             disabled={working}
             rows={3}
-            value={message}
+            value={readableText(message, project)}
             onChange={(e) => setMessage(e.target.value)}
             onKeyDown={(e) => {
-              if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) {
+              if (
+                e.key === "Enter" &&
+                !e.shiftKey &&
+                !e.nativeEvent.isComposing
+              ) {
                 e.preventDefault();
                 if (!e.repeat) e.currentTarget.form.requestSubmit();
               }

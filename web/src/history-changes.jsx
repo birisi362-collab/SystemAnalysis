@@ -10,7 +10,7 @@ function FieldValue({ value, field, project, original = false }) {
     return value.length
       ? value.map((e, n) => (
           <p key={n}>
-            <b>{sourceName(project, e.requirement_id)}</b>
+            <b>{sourceName(project, e.requirement_id, original)}</b>
             <br />
             {e.quote || "Alıntı yok"}
           </p>
@@ -18,7 +18,8 @@ function FieldValue({ value, field, project, original = false }) {
       : "Dayanak eklenmemiş";
   if (field === "source_ids")
     return (
-      value.map((id) => sourceName(project, id)).join(", ") || "Seçilmemiş"
+      value.map((id) => sourceName(project, id, original)).join(", ") ||
+      "Seçilmemiş"
     );
   if (field.endsWith("_ids"))
     return (
@@ -73,7 +74,9 @@ function FieldValue({ value, field, project, original = false }) {
         : value,
       project,
     );
-  return Array.isArray(value) ? value.join(", ") : String(value);
+  return Array.isArray(value)
+    ? value.map((text) => readableText(text, project)).join(", ")
+    : String(value);
 }
 const fields = {
   impact_review: "Yeniden inceleme seçimi",
@@ -153,7 +156,7 @@ export function HistoryChanges({ project, onSelect }) {
           : kind === "finding"
             ? readableText(current?.title || old?.title, project)
             : kind === "assumption"
-              ? current?.text || old?.text || "Varsayım"
+              ? readableText(current?.text || old?.text, project) || "Varsayım"
               : objectName(project, id, !current);
         return { id, kind, old, current, changedFields, name };
       })

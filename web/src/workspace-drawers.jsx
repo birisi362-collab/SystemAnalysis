@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Upload, FolderOpen, Play, LoaderCircle } from "lucide-react";
 import { Button, Field, api } from "./workspace-ui.jsx";
+import { readableText } from "./review-labels.js";
 import { HistoryChanges } from "./history-changes.jsx";
 
 export function StartPanel({
@@ -271,7 +272,7 @@ export function HistoryPanel({ project, onSelect }) {
           <strong>
             {actions[e.action] || "Önceki sürümde kaydedilen işlem"}
           </strong>
-          <p>{e.reason}</p>
+          <p>{readableText(e.reason, project)}</p>
           <small>
             {e.actor} · {new Date(e.at).toLocaleString("tr-TR")}
           </small>
