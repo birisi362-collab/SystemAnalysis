@@ -30,7 +30,7 @@ from .pipeline import EXTRACTION_CHECKPOINT, read_extraction_checkpoint, run
 from .renderer import write_outputs
 from .review_store import ReviewStore, ConflictError, ReviewIntakeError, now
 from .settings import ROOT, load_settings
-from .review_runner import run_review, review_summary
+from .review_runner import run_review, review_incomplete, review_summary
 from .engineering_workspace import current_document, workspace_fingerprint, engineering_context
 from .workspace_assistant import assistant_prompt, run_assistant, assistant_failure, proposal_mode
 from .tid_export import export_tid
@@ -116,6 +116,7 @@ def review_failure(exc):
         'ACCESS_DENIED':'Hesabınızın seçilen modele erişimi yok. Model erişimini kontrol edin veya başka profil seçin.',
         'ENDPOINT_OR_MODEL':'Model veya servis adresi bulunamadı. Profildeki model adını ve adresi kontrol edin.',
         'TRUNCATED':'Model yanıtı çıktı sınırına ulaştığı için yarıda kesildi. Model Ayarları alanında çıktı token sınırını artırın.',
+        'CONTEXT_LIMIT':'İstek modelin giriş bağlamı sınırını aştı. İnceleme kapsamını veya model profilini kontrol edin.',
         'REASONING_EXHAUSTED':'Model çıktı sınırına ulaştı ve görünür yanıt üretmedi. Sunucuda düşünme bütçesi veya doğrudan yanıt veren bir model profili kullanın.',
         'TIMEOUT':'Model incelemesi süre sınırını aştı. Model Ayarları alanında süreyi artırıp yeniden deneyin.',
         'TIME_BUDGET':'Toplam değerlendirme süresi doldu. Tamamlanan sonuçlar saklandı; eksik bölümleri yeniden deneyebilirsiniz.',
@@ -565,7 +566,11 @@ def create_app(data_dir=None, dist_dir=None):
                 prior = previous.get('review_report') if previous else None
                 # No saved section means a crash happened before any result: use the current compact plan.
                 retry_tasks=prior['retry_tasks'] if prior and prior['sections'] else None
-                report = run_review(client, entries, architecture, check_proposal, checkpoint, tasks=retry_tasks, seed=prior['analysis'] if prior else None, decision_context=engineering_context(project['state']), scoped=client.scoped_review is True)
+                report = run_review(client, entries, architecture, check_proposal, checkpoint,
+                                    tasks=retry_tasks, seed=prior['analysis'] if prior else None,
+                                    decision_context=engineering_context(project['state']),
+                                    scoped=client.scoped_review is True,
+                                    whole_review_chars=cfg.get('whole_review_chars'))
                 if prior:
                     report['sections'].extend(s for s in prior['sections'] if s.get('error_code') == 'CROSS_REVIEW_LIMIT')
                 checkpoint(report, 'Kullanılabilir bulgular kaydediliyor.')
@@ -574,7 +579,7 @@ def create_app(data_dir=None, dist_dir=None):
                     current = store.get(pid)
                     updated = store.mutate(pid, dict(action='append_review', id='', actor='Yapay zekâ', reason='Mühendisin başlattığı değerlendirme', version=current['version'], value={'analysis':report['analysis'], 'architecture_fingerprint':base_fingerprint, 'workspace_fingerprint':base_workspace}))
                     job['added_findings'] = len(updated['state']['analysis']['findings']) - len(current['state']['analysis']['findings'])
-                incomplete = bool(report['retry_tasks'] or report['excluded'] or any(s.get('cross_review_incomplete') or s['status']=='failed' for s in report['sections']))
+                incomplete = review_incomplete(report)
                 if not answered:
                     failure = next((s for s in reversed(report['sections']) if s.get('error_code')), {})
                     code, message = review_failure(LLMError(failure.get('error_code', 'SCHEMA'), 'Review failed'))

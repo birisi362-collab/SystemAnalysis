@@ -86,7 +86,7 @@ Her asistan mesajı tek model isteği başlatır. Sohbet yanıtları metin olara
 | Çıktı token sınırı | Her model çağrısının çıktı bütçesi. Başlangıç değeri model profilinden gelir. |
 | Toplam süre sınırı | İşlemdeki bütün model çağrılarını ve sınırlı yeniden denemeleri kapsar. Başlangıç değeri model profilinden gelir. Yeni belgede mimari çıkarımı ve ikinci inceleme bu bütçeyi paylaşır. |
 
-Küçük tasarımlar tek çağrıda, büyük değerlendirmeler bölüm bölüm incelenir. Büyük belgelerde bölümler arası ilişkiler ayrıca değerlendirilir. Çıktı kesildiğinde bölüm küçültülebilir; her değerlendirmede en fazla 8 bölüm çağrısı yapılır. Tamamlanamayan işler saklanır. İlk mimari çıkarımı kaynak kataloğunun tamamını tek çağrıda gönderir. Belgenin tamamının bu aşamada sığması modelin bağlam kapasitesine bağlıdır. HTTP 504 durumunda aynı istek otomatik tekrarlanmaz.
+Küçük tasarımlarda güncel TİD ve şema tek çağrıda incelenir. İç ağ profillerinde tam değerlendirme isteği 16.000 karakteri aşarsa veya model bağlam ya da çıktı sınırına ulaşırsa kaynak grupları kullanılır. Her gruba bütün şemanın kısa bileşen listesi ve ilgili şema ayrıntıları gönderilir. Mevcut bir bileşeni eksik gösteren bulgu teşhis kaydına alınır. Tamamlanamayan işler saklanır. HTTP 504 durumunda aynı istek otomatik tekrarlanmaz.
 
 - **İlerleme alanı:** geçen süreyi, bölüm durumunu ve toplam süre sınırını gösterir.
 - **Değerlendirmeyi durdur:** devam eden yerel isteği keser; tamamlanan bölüm sonuçları korunur. Sağlayıcı tarafındaki üretimin veya ücretlendirmenin durduğu garanti edilmez.

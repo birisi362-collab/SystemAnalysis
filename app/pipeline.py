@@ -11,7 +11,7 @@ from .llm_client import LLMError, prompt_hash
 from .models import AnalysisResult, ArchitectureModel, FinalModel
 from .prompts import EXTRACTION_SYSTEM_PROMPT, extraction_user_prompt
 from .renderer import write_outputs
-from .review_runner import run_review, check_proposed_changes
+from .review_runner import run_review, check_proposed_changes, review_incomplete
 
 PROMPT_VERSION='v7.2'
 EXTRACTION_CHECKPOINT = 'extraction_checkpoint.json'
@@ -140,12 +140,14 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
                 def checkpoint(report, message):
                     (out/'review_diagnostics.json').write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
                     note(message)
-                report=run_review(RecordedReviewClient(),entries,arch,lambda changes:check_proposed_changes(arch,entries,changes),checkpoint, scoped=getattr(llm, "scoped_review", False) is True)
+                report=run_review(RecordedReviewClient(), entries, arch,
+                                  lambda changes: check_proposed_changes(arch, entries, changes), checkpoint,
+                                  scoped=getattr(llm, 'scoped_review', False) is True,
+                                  whole_review_chars=getattr(llm, 'whole_review_chars', None))
                 checkpoint(report,'Model değerlendirmesinin kullanılabilir sonuçları korunuyor.')
                 analysis=AnalysisResult.model_validate(report['analysis'])
                 answered=any(s['status'] in ('completed','partial') for s in report['sections'])
-                incomplete=bool(report['retry_tasks'] or report['excluded'] or any(s.get('cross_review_incomplete') or s['status']=='failed' for s in report['sections']))
-                review_status=('partial' if incomplete else 'completed') if answered else 'failed'
+                review_status=('partial' if review_incomplete(report) else 'completed') if answered else 'failed'
                 if review_status=='failed':
                     metadata['review_error_code']=next((s['error_code'] for s in reversed(report['sections']) if s.get('error_code')), 'SCHEMA')
                     metadata['review_error']='Review did not produce a usable result; inspect review_diagnostics.json.'

@@ -208,6 +208,7 @@ Return ONLY valid JSON with this structure:
       "type": "contradiction|missing_interface|missing_connection|ambiguous|traceability|classification|other",
       "title": "short title",
       "description": "specific evidence-backed explanation",
+      "missing_component": "exact component name or ID if claiming it is absent from the diagram, otherwise null",
       "evidence": [
         {{"requirement_id": "REQ-3.1", "quote": "short quote"}}
       ],

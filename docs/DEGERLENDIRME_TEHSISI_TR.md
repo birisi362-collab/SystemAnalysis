@@ -39,7 +39,7 @@ Bağlantı alt işleminin aşama kayıtları ana uygulamaya aktarılır. Yerel i
 
 - Küçük tasarım tek istekte, büyük belge bölümler halinde incelenir. Bütün mimari her bölümde bağlam olarak bulunur. Bölümler arası çelişki ve arayüz ilişkileri ayrıca incelenir.
 - Olağan kaynak kayıtları bölünmez. Çok uzun tek kayıtta 400 karakter örtüşme kullanılır; kaynak kimliği korunur ve alıntı özgün tam metinde kontrol edilir.
-- `TRUNCATED` / `length`, çıktı bütçesinde kesilmeyi belirtir. Bölüm en fazla iki düzey küçültülür. Her değerlendirmede en fazla 8 bölüm çağrısı yapılır; kalan işler saklanır. Taşıma katmanındaki sınırlı HTTP yeniden denemeleri de toplam süre sınırına tabidir.
+- `TRUNCATED` / `length`, çıktı bütçesinde kesilmeyi belirtir. Bölüm en fazla iki düzey küçültülür. Standart değerlendirmede sekiz bölüm çağrısı sınırı vardır. İç ağdaki bölümlü akışta sınır, planlanan kaynak grubu ve arayüz karşılaştırması sayısına göre hesaplanır. Kalan işler saklanır. Sınırlı HTTP yeniden denemeleri de toplam süre bütçesine tabidir.
 - **Toplam süre sınırı**, bütün model çağrılarını ve yeniden denemeleri birlikte sınırlar. Yeni belge açarken mimari çıkarımı ve ikinci inceleme aynı bütçeyi paylaşır. `TIME_BUDGET` durumunda tamamlanan bulgular korunur. Dosya okuma ve sonuçları diske yazma küçük ek süre oluşturabilir.
 - İstek metni gereksiz JSON boşluklarından arındırılır; aynı kaynak alıntısı her şema öğesinde tekrar gönderilmez. Kaynakların tam metni ve öğelerin kaynak kimlikleri korunur. Tek kaynak grubuna sığan uygun boyuttaki tasarım, aynı içerikle iki kez değerlendirilmez.
 - Kota, kimlik doğrulama, bağlantı veya zaman aşımı hatalarında diğer çağrılar durdurulur. Yerel zaman aşımında ve ağ geçidi HTTP 504 döndürdüğünde aynı istek otomatik tekrarlanmaz.
@@ -83,9 +83,14 @@ Belge açılırken en fazla üç kaynak içeren gruplardan mimari çıkarılır.
 takılırsa bölünür ve bekleyen grupların üst sınırı da küçülür. Kaynak alıntıları metne karşı
 doğrulanır. Geçerli bir mimari parçası kaydedildikten sonra süre dolarsa tamamlanan parça kısmi
 mimari olarak açılır. Eksik kaynaklar ve ayıklanan alanlar `run_record.json` içinde kaydedilir.
-Değerlendirme her gruba ilgili şema öğelerini gönderir. Ortak arayüzler için ayrıca seçilmiş gruplar karşılaştırılır.
-Kapsam bütün olası gereksinim çiftlerini içermez. Çıktı sınırına takılan yerel değerlendirme grubu
-en fazla iki düzey küçültülür. Tamamlanamayan işler değerlendirme ayrıntılarından yeniden denenebilir.
+Değerlendirme, güncel TİD, şema, talimatlar ve mühendis kararlarından oluşan istek en fazla 16.000
+karakterse **Bütün tasarım** ile başlar. Daha uzun isteklerde veya ilk çağrı bağlam ya da çıktı
+sınırına takıldığında kaynak gruplarına geçer. Her grupta ilgili şema ayrıntıları ve tüm bileşenlerin
+ad ve kimlik listesi yer alır. Ortak arayüzler için seçilen kaynak grupları da karşılaştırılır.
+Profildeki `whole_review_chars` alanı ilk inceleme eşiğini değiştirir. `0` doğrudan kaynak gruplarıyla başlatır.
+Şemada bulunan bir bileşeni eksik gösteren bulgu `COMPONENT_PRESENT` koduyla teşhis kaydına düşer.
+Bağlam ya da çıktı sınırına takılan grup en fazla iki düzey küçültülür. Tamamlanamayan işler
+değerlendirme ayrıntılarından yeniden denenebilir.
 Sohbet ve yeniden değerlendirme için süre ayarı, işin toplam bütçesidir.
 
 DeepSeek demosu için Model Ayarları’nda `YOUR-INTERNAL-DEEPSEEK-MODEL-ID` profilini seçip kurum içi
@@ -106,8 +111,8 @@ kullanmak için profil JSON’unda `"two_stage_extraction": false` ayarlanabilir
 
 Belge açma ekranında **İlk mimariden sonra ikinci tur değerlendirme yap** seçeneği
 `internal_deepseek` profilinde varsayılan olarak kapalıdır. Bu seçenek kapalıyken iş ilk şema
-oluştuğunda biter. Üç kaynak sınırı ilk mimari çıkarımına aittir. İkinci tur ve mevcut şemayı
-yeniden değerlendirme, on kaynaklı grupları kullanır.
+oluştuğunda biter. Üç kaynak sınırı ilk mimari çıkarımına aittir. İkinci tur ve mevcut şemanın
+yeniden değerlendirilmesi, bölümlü akışa geçildiğinde en fazla on kaynaklı grupları kullanır.
 
 Kısa isterler üçe kadar gruplanır. Uzun isterlerle daha küçük gruplar kullanılır ve belge
 bölümleri ayrı tutulur. Çıktı tavanı 8192’nin üstüne ayarlanırsa ilk istek 8192 ile başlar.

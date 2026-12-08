@@ -14,7 +14,7 @@ from app.pipeline import run
 
 class ScopedReviewTests(unittest.TestCase):
     def test_exhausted_section_and_cross_check_do_not_block_other_groups(self):
-        entries = [RequirementEntry(f'R-{i}', f'Record {i}.') for i in range(95)]
+        entries = [RequirementEntry(f'R-{i}', f'Record {i}. ' + 'Additional context. ' * 9) for i in range(95)]
         architecture = ArchitectureModel.model_validate(dict(system_name='Stations',
             components=[dict(id='a', name='Recorder'), dict(id='b', name='Display')],
             connections=[dict(id='ab', source='a', target='b', evidence=[

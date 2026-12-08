@@ -69,7 +69,7 @@ export function StartPanel({
         {reevaluate
           ? retryJob
             ? "Geçerli sonuçlar korunacak; yalnızca eksik bölümler veya kullanılamayan sonuçların geldiği bölümler yeniden incelenecek. Tasarım değiştiyse yeni değerlendirme başlatın."
-            : "Güncel tasarım parça parça incelenir ve bölümler arası ilişkiler ayrıca değerlendirilir. Düzenlemeleriniz çalışma alanında kalır."
+            : "Güncel TİD ve şema birlikte incelenir. Gerekirse inceleme kaynak gruplarına ayrılır."
           : resumeJob
             ? `${resumeJob.input_name} belgesinin tamamlanmamış grupları işlenecek.`
             : "Belgenizi seçin veya kaydedilmiş bir çalışmayı açın."}

@@ -51,6 +51,9 @@ class LLMClient:
         self.whole_document_chars = kwargs.get('whole_document_chars', 12000 if 'nemotron' in self.model.lower() else 3000)
         if type(self.whole_document_chars) is not int or self.whole_document_chars < 0:
             raise ValueError('whole_document_chars must be a non-negative integer')
+        self.whole_review_chars = kwargs.get('whole_review_chars')
+        if self.whole_review_chars is not None and (type(self.whole_review_chars) is not int or self.whole_review_chars < 0):
+            raise ValueError('whole_review_chars must be a non-negative integer')
         self.scoped_review = kwargs.get("scoped_review", "deepseek" in self.model.lower())
         self.scoped_extraction = kwargs.get("scoped_extraction", self.scoped_review)
         self.stream_include_usage=stream_include_usage
