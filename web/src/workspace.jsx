@@ -35,6 +35,7 @@ import {
   NoteEditor,
 } from "./workspace-panels.jsx";
 import { StartPanel, HistoryPanel } from "./workspace-drawers.jsx";
+import { InitialDesignPlan } from "./initial-design.jsx";
 import { ReviewDiagnostics } from "./review-diagnostics.jsx";
 import { pollJob } from "./workbench-api.js";
 import { readableText } from "./review-labels.js";
@@ -173,6 +174,7 @@ function Workspace({
       setRight(true);
       setFocusMode("topic");
       const t = project.topics.find((t) => t.id === id);
+      if (t?.finding_id?.startsWith("design-question-")) onDesign();
       if (t?.source_ids.length) {
         setSourceId(t.source_ids[0]);
         setLeft(true);
@@ -590,8 +592,14 @@ export default function App() {
             .filter((j) => j.status === "completed" || j.can_resume_extraction)
             .map((j) => j.resumed_from),
         );
+        const usedPlans = new Set(
+          b.jobs
+            .filter((j) => ["plan_ready", "completed", "partial"].includes(j.status))
+            .map((j) => j.plan_parent),
+        );
         setJob(
           b.jobs.find((j) => ["queued", "running"].includes(j.status)) ||
+            b.jobs.find((j) => j.status === "plan_ready" && !usedPlans.has(j.id)) ||
             b.jobs.find(
               (j) =>
                 j.can_resume_extraction &&
@@ -610,6 +618,9 @@ export default function App() {
   }, []);
   useEffect(() => localStorage.setItem("workbench.actor", actor), [actor]);
   useEffect(() => {
+    if (job?.status === "plan_ready") setDrawer("initial-plan");
+  }, [job?.id, job?.status]);
+  useEffect(() => {
     if (!job || !["queued", "running"].includes(job.status)) return;
     return pollJob({
       read: () => api("/jobs/" + job.id),
@@ -620,7 +631,9 @@ export default function App() {
           j.mode !== "assistant"
         ) {
           load(await api("/projects/" + j.project_id));
-          if (["live", "fixture"].includes(j.mode)) {
+          if (j.plan_parent) {
+            openDesign();
+          } else if (["live", "fixture"].includes(j.mode)) {
             openDesign({
               mode: "design_chat",
               selection: null,
@@ -906,6 +919,22 @@ export default function App() {
           {job.mode === "assistant" && (
             <Button onClick={() => askAssistant(null)}>Yanıtı aç</Button>
           )}
+          {job.status === "plan_ready" && (
+            <Button onClick={() => setDrawer("initial-plan")}>Çizim planını aç</Button>
+          )}
+          {job.plan_parent && ["failed", "cancelled", "interrupted"].includes(job.status) && (
+            <Button
+              onClick={async () => {
+                try {
+                  setJob(await api("/jobs/" + job.plan_parent));
+                } catch (e) {
+                  setConnectionError(e.message);
+                }
+              }}
+            >
+              Çizim planına dön
+            </Button>
+          )}
           {(job.mode === "review" ||
             job.calls !== undefined ||
             job.transport_calls?.length > 0) && (
@@ -1064,6 +1093,14 @@ export default function App() {
                 }}
                 busy={busy || !!preview}
                 onCommands={onCommands}
+                onChooseDesignOption={async (topic, questionIndex, optionIndex, option) => {
+                  return directCommit(
+                    "choose_design_option",
+                    topic.id,
+                    { question_index: questionIndex, option_index: optionIndex },
+                    option.label,
+                  );
+                }}
                 onDesignPreview={(...args) => {
                   setMainTab("schema");
                   return onCommands(...args, true);
@@ -1129,6 +1166,22 @@ export default function App() {
             onApply={applyChanges}
             onCancel={() => closePreview(false)}
             onRepreview={repreview}
+          />
+        </Drawer>
+      )}
+      {drawer === "initial-plan" && job?.status === "plan_ready" && (
+        <Drawer
+          title="İlk şema için çizim planı"
+          className="centered-dialog preview-dialog"
+          onClose={() => setDrawer(null)}
+        >
+          <InitialDesignPlan
+            key={job.id}
+            {...{ job, modelSettings }}
+            onJob={(next) => {
+              setDrawer(null);
+              setJob(next);
+            }}
           />
         </Drawer>
       )}

@@ -263,7 +263,7 @@ class ReviewStore:
         actor = command.get('actor', '').strip()
         reason = command.get('reason', '').strip()
         action = command.get('action')
-        defaults = {'upsert_component':'Bileşen düzenlendi', 'upsert_connection':'Bağlantı düzenlendi', 'layout':'Şema yerleşimi değişti', 'undo':'Son işlem geri alındı', 'redo':'İşlem yinelendi', 'set_assumption':'Varsayım düzenlendi', 'delete_component':'Bileşen kaldırıldı', 'delete_connection':'Bağlantı kaldırıldı', 'add_finding':'Mühendis notu eklendi', 'edit_finding':'İnceleme notu düzenlendi', 'append_review':'Yeni yapay zekâ değerlendirmesi eklendi', 'apply_change_set':'Önizlenen değişiklik paketi uygulandı', 'upsert_source':'TİD maddesi düzenlendi', 'delete_source':'TİD maddesi kaldırıldı', 'upsert_assumption':'Varsayım ve mühendis kararı düzenlendi'}
+        defaults = {'upsert_component':'Bileşen düzenlendi', 'upsert_connection':'Bağlantı düzenlendi', 'layout':'Şema yerleşimi değişti', 'undo':'Son işlem geri alındı', 'redo':'İşlem yinelendi', 'set_assumption':'Varsayım düzenlendi', 'delete_component':'Bileşen kaldırıldı', 'delete_connection':'Bağlantı kaldırıldı', 'add_finding':'Mühendis notu eklendi', 'edit_finding':'İnceleme notu düzenlendi', 'append_review':'Yeni yapay zekâ değerlendirmesi eklendi', 'choose_design_option':'Tasarım seçeneği uygulandı', 'apply_change_set':'Önizlenen değişiklik paketi uygulandı', 'upsert_source':'TİD maddesi düzenlendi', 'delete_source':'TİD maddesi kaldırıldı', 'upsert_assumption':'Varsayım ve mühendis kararı düzenlendi'}
         reason = reason or defaults.get(action, '')
         command = {**command, 'reason':reason}
         if not actor or not reason:
@@ -439,6 +439,32 @@ class ReviewStore:
                 raise ValueError('Bir öğe için doğrudan dayanak veya bağlam ilişkilerinden birini seçin.')
             arch['requirement_coverage'] = [c for c in arch['requirement_coverage'] if c['requirement_id'] != cov['requirement_id']] + [cov]
             affected.add('source:' + cov['requirement_id'])
+        elif action == 'choose_design_option':
+            from .design_plan import PlanQuestion
+            questions = original.get('run_metadata', {}).get('approved_design_plan', {}).get('questions', [])
+            topic = next((t for t in before_topics if t['id'] == key), None)
+            index = value.get('question_index')
+            choice = value.get('option_index')
+            if (type(index) is not int or not 0 <= index < len(questions) or not topic
+                    or topic['finding_id'] != f'design-question-{index}' or topic['status'] == 'completed'):
+                raise ValueError('Bu açık tasarım kararı bulunamadı.')
+            question = PlanQuestion.model_validate(questions[index])
+            if type(choice) is not int or not 0 <= choice < len(question.options):
+                raise ValueError('Geçersiz tasarım seçeneği.')
+            option = question.options[choice]
+            context = dict(related_component_ids=question.component_ids, related_connection_ids=question.connection_ids,
+                           proposed_changes=[change.model_dump() for change in option.changes])
+            if proposal_context(arch, context) != proposal_context(original['architecture'], context):
+                raise ConflictError('Bu seçeneğin dayandığı şema değişti. Güncel tasarımı görüşmede netleştirin.')
+            verify_evidence(question.model_dump())
+            for change in option.changes:
+                field = 'components' if change.kind == 'component' else 'connections'
+                old = next((obj for obj in state['architecture'][field] if obj['id'] == change.id), None)
+                action_name = ('delete_' if change.action == 'remove' else 'upsert_') + change.kind
+                patch = {'cascade': True} if change.action == 'remove' else {**(old or {}), **change.value, 'id': change.id}
+                state = self.apply(state, original, {**command, 'action': action_name, 'id': change.id if old else '', 'value': patch})
+            return self.apply(state, original, {**command, 'action': 'set_topic_decision',
+                                                'value': {'status': 'accepted'}, 'reason': option.label})
         elif action == 'apply_proposal':
             finding = next((f for f in state['analysis']['findings'] if f['id'] == key), None)
             if not finding or not finding.get('proposed_changes'):

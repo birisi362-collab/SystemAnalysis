@@ -663,6 +663,43 @@
 .design-turn-point b {
   color: #30545c;
 }
+
+.initial-design blockquote {
+  margin: 6px 0 12px;
+  padding-inline-start: 12px;
+  border-inline-start: 2px solid currentColor;
+}
+
+.initial-design blockquote p {
+  margin-top: 4px;
+}
+
+.initial-question {
+  border-block-start: 1px solid var(--line, #354254);
+  padding: 10px 0;
+}
+
+.initial-question summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.design-decisions {
+  padding: 0 8px 12px;
+}
+
+.design-option {
+  display: grid;
+  justify-items: start;
+  gap: 5px;
+  margin: 10px 0;
+}
+
+.design-option button[aria-pressed="true"] {
+  background: #dceeee;
+  border-color: #087f8c;
+}
+
 .design-reply-actions {
   display: flex;
   flex-wrap: wrap;

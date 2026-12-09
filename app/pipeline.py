@@ -23,7 +23,7 @@ def read_extraction_checkpoint(path):
         raise ValueError('Mimari çıkarım kaydı bu sürümde okunamıyor.')
     return payload
 
-def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=None, resume_from=None):
+def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=None, resume_from=None, approved_plan=None):
     out=Path(output_dir);out.mkdir(parents=True,exist_ok=True)
     if any(out.iterdir()): raise ValueError('Output directory must be empty. Use a new run directory to avoid mixing results.')
     start=time.monotonic();exchanges=[]
@@ -62,7 +62,8 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
         metadata['catalog_sha256']=hashlib.sha256(json.dumps(catalog,ensure_ascii=False,sort_keys=True).encode()).hexdigest()
         user=extraction_user_prompt(entries)
         if max_input_chars is not None and len(user)>max_input_chars: raise LLMError('INPUT_BUDGET','Document exceeds the configured character budget. The source was not truncated.')
-        note(f'{len(entries)} kaynak kaydı. Mimari çıkarılıyor...')
+        note('Onaylanan plan çiziliyor.' if approved_plan is not None
+             else f'{len(entries)} kaynak kaydı. Mimari çıkarılıyor...')
         incomplete_groups = []
         def save_architecture(architecture):
             path = out/'architecture_pass1.json'
@@ -77,7 +78,15 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
         use_whole = (adaptive and scoped and not resume_from and type(whole_limit) is int
                      and 0 < sum(len(entry.text) for entry in entries) <= whole_limit)
         arch = None
-        if use_whole:
+        if approved_plan is not None:
+            from .design_plan import DesignPlan
+            if approved_plan['catalog_sha256'] != metadata['catalog_sha256']:
+                raise LLMError('PLAN_SOURCE_CHANGED', 'TİD değişti. Yeni bir çizim planı hazırlayın.')
+            approved = DesignPlan.model_validate(approved_plan['plan'])
+            arch = approved.architecture
+            metadata['extraction_prompt_version'] = 'approved-design-plan'
+            metadata['approved_design_plan'] = approved.model_dump(exclude={'architecture'})
+        elif use_whole:
             from .scoped_extraction import SPLIT_ERRORS, grounded_fragment
             note('İlk mimari, tüm kaynaklar birlikte değerlendirilerek çıkarılıyor.')
             metadata['extraction_prompt_version'] = 'whole-document'
@@ -121,7 +130,7 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
                                   adaptive=adaptive, token_ceiling=getattr(llm, 'max_tokens', None),
                                   resume=snapshot, save_state=save_state,
                                   initial_group_size=8 if 'nemotron' in str(getattr(llm, 'model', '')).lower() else 3)
-        elif not scoped:
+        elif arch is None and not scoped:
             if resume_from:
                 raise LLMError('RESUME_PROFILE', 'Devam etmek için bölümlü çıkarımı destekleyen profili kullanın.')
             arch = ArchitectureModel.model_validate(call(EXTRACTION_SYSTEM_PROMPT,user))
@@ -152,6 +161,15 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
             except (LLMError,ValidationError) as exc:
                 review_status='failed';metadata['review_error_code']=getattr(exc,'code','SCHEMA')
                 metadata['review_error']=str(exc) if isinstance(exc,LLMError) else 'Review schema validation failed; inspect recorded response.'
+        if approved_plan is not None:
+            from .design_plan import plan_findings
+            planned_questions = plan_findings(approved)
+            occupied = {finding.id for finding in planned_questions}
+            for finding in analysis.findings:
+                if finding.id in occupied:
+                    finding.id = 'review-' + finding.id
+                occupied.add(finding.id)
+            analysis.findings = planned_questions + analysis.findings
         issues=[]
         metadata['run_status']='partial' if review_status in ('failed','partial') else 'completed'
         metadata['validation_mode']='editing_integrity_only'

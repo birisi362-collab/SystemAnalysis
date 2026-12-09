@@ -13,6 +13,7 @@ import {
 import "./engineering.css";
 import { ReviewDiagnostics } from "./review-diagnostics.jsx";
 import { DesignReviewCards } from "./design-review.jsx";
+import { PlannedDecisions } from "./initial-design.jsx";
 
 export const assumptionStates = {
   pending: "İnceleme bekliyor",
@@ -1062,6 +1063,7 @@ export function AssistantPanel({
   onJob,
   onCommands,
   onDesignPreview,
+  onChooseDesignOption,
   onDesign,
   docked,
   designWorkspace,
@@ -1190,6 +1192,22 @@ export function AssistantPanel({
         : selection || { open_topic: point.title },
     });
   };
+  const previewTurn = (turn) => {
+    const commands = turn.result.commands;
+    const reason = turn.message.slice(0, 5000);
+    if (turn.mode !== "design_proposal") return onCommands(commands, reason, turn.version);
+    const topic = project.topics.find(
+      (record) =>
+        record.id === turn.selection?.topic_id &&
+        record.status !== "completed" &&
+        record.finding_id.startsWith("design-question-"),
+    );
+    return onDesignPreview(
+      topic ? [...commands, { action: "set_topic_decision", id: topic.id, value: { status: "accepted" } }] : commands,
+      reason,
+      turn.version,
+    );
+  };
   const contextLabel =
     context?.quote ||
     context?.open_topic ||
@@ -1268,6 +1286,13 @@ export function AssistantPanel({
           </select>
         </div>
         <div className="chat-history" ref={history} aria-live="polite">
+          {designWorkspace && (
+            <PlannedDecisions
+              {...{ project, context, onDesign }}
+              onChoose={onChooseDesignOption}
+              disabled={busy || running}
+            />
+          )}
           {!turns.length && (
             <div className="chat-welcome">
               <MessageCircle size={28} />
@@ -1395,15 +1420,7 @@ export function AssistantPanel({
                           t.version !== project.version ||
                           !!t.result.proposal_error
                         }
-                        onClick={() =>
-                          (t.mode === "design_proposal"
-                            ? onDesignPreview
-                            : onCommands)(
-                            t.result.commands,
-                            t.message.slice(0, 5000),
-                            t.version,
-                          )
-                        }
+                        onClick={() => previewTurn(t)}
                       >
                         {t.mode === "design_proposal"
                           ? "Şemada önizle"

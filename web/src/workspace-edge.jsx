@@ -37,7 +37,7 @@ export function ArchitectureEdge(props) {
                 : 190,
           }}
           title={data.description}
-          aria-label={data.description}
+          aria-label={data.designDecision ? `Açık tasarım kararı · ${data.description}` : data.description}
           onClick={() => data.onSelect(id)}
         >
           {data.lane.count > 1 && (
@@ -47,6 +47,7 @@ export function ArchitectureEdge(props) {
           )}
           {data.bidirectional && <span aria-hidden="true">↔ </span>}
           {label}
+          {data.designDecision && <small title="Açık tasarım kararı">?</small>}
         </button>
       </EdgeLabelRenderer>
     </>

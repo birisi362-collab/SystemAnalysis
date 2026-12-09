@@ -86,6 +86,9 @@ class AnalysisBody(BaseModel):
     resume_job_id: str | None = None
     request_timeout: int | None = Field(default=None, ge=1, le=MAX_SAFE_INTEGER)
     analysis_timeout: int | None = Field(default=None, ge=0, le=MAX_SAFE_INTEGER)
+    plan_first: bool = False
+    plan_job_id: str | None = None
+    plan_feedback: str = Field(default='', max_length=5000)
 
 class PreviewBody(BaseModel):
     model_config = ConfigDict(extra='forbid')
@@ -124,6 +127,7 @@ def review_failure(exc):
         'WORKER_EXIT':'Model bağlantı işlemi beklenmedik biçimde durdu. Uygulama korunuyor; teşhis ayrıntılarını kontrol edin.',
         'NETWORK':'Model hizmetine ulaşılamadı. İnternet veya kurum ağı bağlantısını kontrol edin.',
         'TLS':'Model hizmetinin güvenli bağlantısı doğrulanamadı. Kurumunuzun onaylı sertifika ayarlarını kontrol edin.',
+        'PLAN_SOURCE_CHANGED':'TİD değişti. Yeni bir çizim planı hazırlayın.',
         'RESUME_SOURCE_CHANGED':'Kaynak belge değişti. Güncel belge için yeni analiz başlatın.',
         'RESUME_PROFILE':'Devam etmek için bölümlü çıkarımı destekleyen profili kullanın.',
         'EXTRACTION_FORMAT':'Mimari notları işlem kaydına yazıldı, ancak model bunları geçerli bir şemaya dönüştüremedi.',
@@ -388,6 +392,17 @@ def create_app(data_dir=None, dist_dir=None):
         valid_profiles = {p['id'] for p in profiles()}
         if body.profile not in valid_profiles:
             raise ValueError('Profil bulunamadı.')
+        plan_job = None
+        feedback = body.plan_feedback.strip()
+        if body.plan_job_id:
+            plan_job = next((job for job in store.jobs() if job['id'] == body.plan_job_id
+                             and job['mode'] == 'design_plan' and job['status'] == 'plan_ready'), None)
+            if not plan_job or plan_job['profile'] != body.profile or body.demo or body.resume_job_id:
+                raise ValueError('Güncel çizim planını aynı model profiliyle açın.')
+            if body.plan_first != bool(feedback):
+                raise ValueError('Planı değiştirmek için düzeltmenizi yazın veya çizimi onaylayın.')
+        elif feedback or (body.plan_first and (body.demo or body.resume_job_id)):
+            raise ValueError('Çizim planı yeni bir canlı belge üzerinden hazırlanır.')
         previous = None
         resume_from = None
         if body.resume_job_id:
@@ -399,6 +414,8 @@ def create_app(data_dir=None, dist_dir=None):
                 raise ValueError('İlk mimari çıkarımına aynı model profiliyle devam edin.')
         source = Path(previous['source_path']) if previous else (
             ROOT/'evaluation/cases/dev_01.txt' if body.demo else Path(body.input_path.strip().strip('"')).expanduser())
+        if plan_job:
+            source = Path(plan_job['source_path'])
         if not source.is_absolute():
             source = ROOT/source
         if not source.is_file() or source.suffix.lower() not in {'.txt', '.docx', '.pdf'}:
@@ -417,17 +434,23 @@ def create_app(data_dir=None, dist_dir=None):
         independent_timeout = scoped and not body.demo and request_timeout is not None
         total_timeout = (body.analysis_timeout if body.analysis_timeout is not None else cfg.get('analysis_timeout', 0)) if independent_timeout else body.timeout
         two_pass = previous['two_pass'] if previous and 'two_pass' not in body.model_fields_set else body.two_pass
+        if plan_job:
+            two_pass = plan_job['two_pass']
         if independent_timeout:
             cfg.update(timeout=request_timeout, idle_timeout_only=True)
         with job_lock:
-            if any(j['status'] in ('queued', 'running') for j in store.jobs()):
+            jobs = store.jobs()
+            if plan_job and any(j.get('plan_parent') == plan_job['id'] and
+                                j['status'] in ('plan_ready', 'completed', 'partial') for j in jobs):
+                raise ConflictError('Bu planın devamı zaten oluşturuldu. Güncel kaydı açın.')
+            if any(j['status'] in ('queued', 'running') for j in jobs):
                 raise HTTPException(409, 'Bir analiz zaten çalışıyor. Tamamlanmasını bekleyin.')
             jid = uuid.uuid4().hex
             out = ROOT/'outputs'/datetime.now().strftime('%Y%m%d_%H%M%S_%f')
-            job = dict(id=jid, created=now(), status='queued', message='Analiz hazırlanıyor.', input_name=source.name, output_path=str(out), project_id=None, mode='fixture' if body.demo else 'live', max_tokens=cfg['max_tokens'], timeout=total_timeout,
+            job = dict(id=jid, created=now(), status='queued', message='Analiz hazırlanıyor.', input_name=source.name, output_path=str(out), project_id=None, mode='design_plan' if body.plan_first else 'fixture' if body.demo else 'live', max_tokens=cfg['max_tokens'], timeout=total_timeout,
                        profile=body.profile, source_path=str(source.resolve()), two_pass=two_pass,
                        request_timeout=request_timeout if independent_timeout else None,
-                       resumed_from=body.resume_job_id)
+                       resumed_from=body.resume_job_id, plan_parent=body.plan_job_id)
             controls[jid]=threading.Event()
             store.save_job(job)
 
@@ -446,7 +469,15 @@ def create_app(data_dir=None, dist_dir=None):
                     store.save_job(job)
                 client = FixtureClient(ROOT/'evaluation/cases/dev_01.fixture.json') if body.demo else LLMClient(**cfg,isolate=True,cancel_event=controls[jid],deadline=time.monotonic()+total_timeout if total_timeout else None,
                     on_progress=lambda calls: record_transport(job,calls))
-                final = run(str(source), str(out), client, two_pass=two_pass, progress=progress, resume_from=resume_from)
+                approved = plan_job.get('design_plan') if plan_job else None
+                if body.plan_first:
+                    from .design_plan import prepare_design_plan
+                    progress('TİD okunuyor, onay için çizim planı hazırlanıyor.')
+                    result = prepare_design_plan(client, source, previous=approved, feedback=feedback)
+                    job.update(status='plan_ready', design_plan=result, message='Çizim planı onay bekliyor.')
+                    return
+                final = run(str(source), str(out), client, two_pass=two_pass, progress=progress,
+                            resume_from=resume_from, approved_plan=approved)
                 project = store.import_run(out)
                 job.update(status='partial' if final.review_status in ('failed','partial') else 'completed', project_id=project['id'], message=('Mimari hazır.' if final.review_status == 'skipped' else 'İnceleme hazır.') if final.review_status not in ('failed','partial') else 'Mimari hazır; değerlendirme yanıtı tamamen işlenemedi. Ayrıntıları inceleyebilirsiniz.')
                 missing = final.run_metadata.get('incomplete_extraction_groups')
@@ -466,7 +497,12 @@ def create_app(data_dir=None, dist_dir=None):
                     job['message'] += f' {len(quality_notes)} grupta kaynakla doğrulanamayan alanlar ayıklandı; ayrıntılar işlem kaydında.'
             except Exception as exc:
                 code = getattr(exc, 'code', type(exc).__name__)
-                fallback=review_failure(exc)[1] if isinstance(exc,LLMError) else 'Analiz tamamlanamadı. Belgeyi ve model bağlantısını kontrol edip Belge aç ile yeniden deneyin.'
+                if body.plan_first and isinstance(exc, (ValidationError, ValueError)):
+                    fallback = 'Model kullanılabilir bir çizim planı döndürmedi. Model ayarlarını kontrol edip yeniden deneyin.'
+                elif body.plan_first and code in ('EXTRACTION_EVIDENCE', 'PLAN_SOURCE_CHANGED'):
+                    fallback = str(exc)
+                else:
+                    fallback=review_failure(exc)[1] if isinstance(exc,LLMError) else 'Analiz tamamlanamadı. Belgeyi ve model bağlantısını kontrol edip Belge aç ile yeniden deneyin.'
                 message = {'EMPTY_DOCUMENT':'Belgede okunabilir metin bulunamadı. Metin içeren bir TXT, DOCX veya PDF seçin.', 'INPUT_BUDGET':'Belge bu analiz için çok uzun. Anlamlı bölümlere ayırıp yeniden yükleyin.'}.get(code, fallback)
                 if code=='CANCELLED':
                     message='Analiz durduruldu. Mimari çıkarımı tamamlanmadı; Belge aç ile yeniden başlatabilirsiniz.'

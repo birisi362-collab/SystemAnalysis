@@ -72,7 +72,7 @@ export function StartPanel({
             : "Güncel tasarım parça parça incelenir ve bölümler arası ilişkiler ayrıca değerlendirilir. Düzenlemeleriniz çalışma alanında kalır."
           : resumeJob
             ? `${resumeJob.input_name} belgesinin tamamlanmamış grupları işlenecek.`
-            : "Belgenizi seçin veya kaydedilmiş bir çalışmayı açın."}
+            : "TİD belgenizi seçin. Şemadan önce çizim planını onaylayın."}
       </p>
       {error && (
         <div className="banner error" role="alert">
@@ -117,6 +117,9 @@ export function StartPanel({
               {
                 ...value,
                 ...(!reevaluate && { two_pass: twoPass }),
+                ...(!reevaluate && !resumeJob && !value.demo && {
+                  plan_first: true,
+                }),
                 ...modelSettings.getSettings(profile),
               },
             );
@@ -187,7 +190,9 @@ export function StartPanel({
             ? "Yeni değerlendirme iste"
             : resumeJob
               ? "Analize devam et"
-              : "Analizi başlat"}
+              : value.demo
+                ? "Örnek şemayı aç"
+                : "Çizim planını hazırla"}
         </Button>
       </form>
       {!reevaluate && !resumeJob && (

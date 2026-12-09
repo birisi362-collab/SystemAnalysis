@@ -231,6 +231,9 @@ export function WorkspaceDiagram({
   const edges = architecture.connections
     .filter((e) => ids.has(e.source) && ids.has(e.target))
     .map((e) => {
+      const designDecision = markers && topics.find(
+        (t) => t.finding_id.startsWith("design-question-") && t.object_ids.includes(e.id),
+      );
       const selected =
           selection?.kind === "connection" && selection.id === e.id,
         highlight = focused.has(e.id),
@@ -254,7 +257,10 @@ export function WorkspaceDiagram({
           lane: { ...lanes.get(e.id), separatedPorts: true },
           bidirectional: e.direction === "bidirectional",
           description: `${architecture.components.find((c) => c.id === e.source)?.name} ${e.direction === "bidirectional" ? "↔" : "→"} ${architecture.components.find((c) => c.id === e.target)?.name}: ${caption}`,
-          onSelect: (id) => onSelect({ kind: "connection", id }),
+          designDecision: !!designDecision,
+          onSelect: (id) => designDecision
+            ? onFinding(designDecision.id)
+            : onSelect({ kind: "connection", id }),
         },
         label:
           (e._preview
