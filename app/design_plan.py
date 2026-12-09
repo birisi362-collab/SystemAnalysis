@@ -1,4 +1,5 @@
 """Validate a proposed first design and preserve the exact plan the user approved."""
+from collections import Counter
 from dataclasses import asdict
 import hashlib
 import json
@@ -67,6 +68,104 @@ def catalog_digest(entries):
                                      sort_keys=True).encode()).hexdigest()
 
 
+def has_grounded_units(snapshot):
+    return any(unit['evidence'] for unit in snapshot['plan']['architecture']['components'])
+
+
+def match_evidence(ref, sources):
+    quote = normalize(ref.quote)
+    if not quote:
+        return None
+    if quote in sources.get(ref.requirement_id, ''):
+        return ref
+    # Repair a mistaken source ID only if the quotation identifies one source.
+    matches = [source_id for source_id, text in sources.items() if quote in text]
+    if len(matches) == 1:
+        return ref.model_copy(update={'requirement_id': matches[0]})
+    return None
+
+
+def check_blueprint(blueprint, entries, sources, *, revision, notes):
+    counts = Counter(item.id for item in [*blueprint.components, *blueprint.connections])
+    names = {unit.id: unit.name for unit in blueprint.components}
+
+    def remap_evidence(item):
+        # Keep invalid citations in the input so they cannot become uncited engineering choices.
+        return item.model_copy(update={
+            'evidence': [match_evidence(ref, sources) or ref for ref in item.evidence],
+        })
+
+    candidates = blueprint.model_copy(update={
+        'components': [remap_evidence(unit) for unit in blueprint.components if counts[unit.id] == 1],
+        'connections': [remap_evidence(edge) for edge in blueprint.connections
+                        if counts[edge.id] == 1 and edge.source != edge.target],
+    })
+    checked, _ = grounded_fragment(candidates, entries, allow_uncited=revision, allow_empty=True)
+    units = {unit.id: unit for unit in checked.components}
+    edges = {edge.id: edge for edge in checked.connections}
+
+    for unit in blueprint.components:
+        if counts[unit.id] > 1:
+            notes.append(f'“{unit.name}” birimi birden fazla kayıtta aynı kimlik kullanıldığı için çıkarıldı.')
+        elif unit.id not in units:
+            notes.append(f'“{unit.name}” birimi için eşleşen TİD alıntısı bulunamadı.')
+        elif len(units[unit.id].evidence) < len(unit.evidence):
+            notes.append(f'“{unit.name}” biriminin TİD ile eşleşen alıntıları korundu.')
+    for edge in blueprint.connections:
+        start = names.get(edge.source, 'Tanımsız başlangıç')
+        end = names.get(edge.target, 'Tanımsız hedef')
+        label = f'{start} {"↔" if edge.direction == "bidirectional" else "→"} {end}'
+        if edge.label:
+            label += f' · {edge.label}'
+        if counts[edge.id] > 1:
+            notes.append(f'“{label}” bağlantısı birden fazla kayıtta aynı kimlik kullanıldığı için çıkarıldı.')
+        elif edge.source not in units or edge.target not in units or edge.source == edge.target:
+            notes.append(f'“{label}” bağlantısı için iki geçerli uç bulunamadı.')
+        elif edge.id not in edges:
+            notes.append(f'“{label}” bağlantısı için eşleşen TİD alıntısı bulunamadı.')
+        else:
+            if len(edges[edge.id].evidence) < len(edge.evidence):
+                notes.append(f'“{label}” bağlantısının TİD ile eşleşen alıntıları korundu.')
+            if edge.protocol and edges[edge.id].protocol != edge.protocol:
+                notes.append(f'“{label}” bağlantısının protokolü TİD’de doğrulanamadı. Bağlantı korundu.')
+    return checked
+
+
+def check_questions(questions, architecture, entries, sources, notes):
+    component_ids = {unit.id for unit in architecture.components}
+    connection_ids = {edge.id for edge in architecture.connections}
+    seen = set()
+    checked = []
+    for question in questions:
+        label = f'“{question.question}”'
+        evidence = [match for ref in question.evidence if (match := match_evidence(ref, sources))]
+        if question.id in seen:
+            notes.append(f'{label} sorusunun yinelenen kaydı çıkarıldı.')
+            continue
+        if not evidence:
+            notes.append(f'{label} sorusu için eşleşen TİD alıntısı bulunamadı.')
+            continue
+        if len(evidence) < len(question.evidence):
+            notes.append(f'{label} sorusunun TİD ile eşleşen alıntıları korundu.')
+        units = [item for item in question.component_ids if item in component_ids]
+        edges = [item for item in question.connection_ids if item in connection_ids]
+        if len(units) < len(question.component_ids) or len(edges) < len(question.connection_ids):
+            notes.append(f'{label} sorusunun doğrulanamayan şema öğeleriyle bağlantısı çıkarıldı.')
+        options = []
+        for option in question.options:
+            try:
+                check_proposed_changes(architecture, entries, [change.model_dump() for change in option.changes])
+            except ValueError:
+                notes.append(f'{label} sorusundaki “{option.label}” seçeneği plana uygulanamadı.')
+            else:
+                options.append(option)
+        checked.append(question.model_copy(update={
+            'evidence': evidence, 'component_ids': units, 'connection_ids': edges, 'options': options,
+        }))
+        seen.add(question.id)
+    return checked
+
+
 def prepare_design_plan(client, source, *, previous=None, feedback=''):
     entries = build_catalog_blocks(read_blocks(source))
     if not entries:
@@ -81,36 +180,20 @@ def prepare_design_plan(client, source, *, previous=None, feedback=''):
         prompt += '\nPREVIOUS PLAN\n' + json.dumps(previous['plan'], ensure_ascii=False)
         prompt += '\nENGINEER REQUEST\n' + feedback
     plan = DesignPlan.model_validate(client.extract_json(PLAN_SYSTEM, prompt))
-    architecture = plan.architecture
-    if not previous:
-        architecture, warnings = grounded_fragment(architecture, entries)
-        if set(warnings) - {'EXTRACTION_PROTOCOL'}:
-            raise LLMError('EXTRACTION_EVIDENCE', 'Çizim planındaki birim veya bağlantı dayanağı doğrulanamadı.')
-    else:
-        check_proposed_changes(
-            architecture.model_copy(update={'components': [], 'connections': []}), entries,
-            [dict(action='add', kind=kind, id=item.id, value=item.model_dump())
-             for kind, items in (('component', architecture.components), ('connection', architecture.connections))
-             for item in items],
-        )
-        architecture = architecture.model_copy(update={'requirement_coverage': []})
-    if not architecture.components and not plan.questions:
-        raise LLMError('EXTRACTION_EVIDENCE', 'Belgeden çizilebilecek birim veya görüşülecek karar bulunamadı.')
-    plan.architecture = architecture
     sources = {entry.requirement_id: normalize(entry.text) for entry in entries}
-    components = {component.id for component in architecture.components}
-    connections = {edge.id for edge in architecture.connections}
-    if components & connections or len({q.id for q in plan.questions}) != len(plan.questions):
-        raise ValueError('Çizim planında yinelenen kimlik bulundu.')
-    for question in plan.questions:
-        if set(question.component_ids) - components or set(question.connection_ids) - connections:
-            raise ValueError('Plan sorusu tanımsız bir şema öğesine bağlı.')
-        for ref in question.evidence:
-            if not normalize(ref.quote) or normalize(ref.quote) not in sources.get(ref.requirement_id, ''):
-                raise ValueError('Plan sorusunun kaynak alıntısı doğrulanamadı.')
-        for option in question.options:
-            check_proposed_changes(architecture, entries, [change.model_dump() for change in option.changes])
-    return dict(plan=plan.model_dump(), catalog_sha256=digest,
+    notes = []
+    blueprint = plan.architecture
+    plan.architecture = check_blueprint(blueprint, entries, sources, revision=bool(previous), notes=notes)
+    plan.questions = check_questions(plan.questions, plan.architecture, entries, sources, notes)
+    original_edges = {edge.id: edge for edge in blueprint.connections}
+    if (len(plan.architecture.components) != len(blueprint.components)
+            or len(plan.architecture.connections) != len(blueprint.connections)
+            or any(edge.protocol != original_edges[edge.id].protocol for edge in plan.architecture.connections)):
+        plan.summary = ('İlk çizim için doğrulanan birim bulunamadı.'
+                        if not plan.architecture.components else
+                        'Doğrulanan birimler ve bağlantılar aşağıda listeleniyor. '
+                        'Çizime alınamayan kayıtları doğrulama notlarında görebilirsiniz.')
+    return dict(plan=plan.model_dump(), catalog_sha256=digest, validation_notes=list(dict.fromkeys(notes)),
                 source_labels=source_labels([asdict(entry) for entry in entries]))
 
 

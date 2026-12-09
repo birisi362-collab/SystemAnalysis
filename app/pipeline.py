@@ -85,7 +85,10 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
             approved = DesignPlan.model_validate(approved_plan['plan'])
             arch = approved.architecture
             metadata['extraction_prompt_version'] = 'approved-design-plan'
-            metadata['approved_design_plan'] = approved.model_dump(exclude={'architecture'})
+            metadata['approved_design_plan'] = {
+                **approved.model_dump(exclude={'architecture'}),
+                'validation_notes': approved_plan.get('validation_notes', []),
+            }
         elif use_whole:
             from .scoped_extraction import SPLIT_ERRORS, grounded_fragment
             note('İlk mimari, tüm kaynaklar birlikte değerlendirilerek çıkarılıyor.')

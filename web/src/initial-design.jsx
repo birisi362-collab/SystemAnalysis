@@ -24,8 +24,9 @@ function QuestionDetails({ question, format, sourceLabel }) {
 }
 
 export function InitialDesignPlan({ job, modelSettings, onJob }) {
-  const { plan, source_labels: sourceLabels } = job.design_plan;
+  const { plan, source_labels: sourceLabels, validation_notes: validationNotes = [] } = job.design_plan;
   const { architecture } = plan;
+  const canDraw = architecture.components.some((unit) => unit.evidence.length);
   const [notes, setNotes] = useState("");
   const [selections, setSelections] = useState({});
   const [working, setWorking] = useState(false);
@@ -78,6 +79,20 @@ export function InitialDesignPlan({ job, modelSettings, onJob }) {
     <div className="drawer-body initial-design">
       <p className="micro">{job.input_name}</p>
       <p>{format(plan.summary)}</p>
+      {!canDraw && (
+        <p className="notice amber">
+          İlk çizim için TİD dayanağı olan en az bir birim gerekli. İlgili TİD
+          maddelerini belirterek planı güncelleyebilirsiniz.
+        </p>
+      )}
+      {validationNotes.length > 0 && (
+        <details className="initial-question">
+          <summary>Doğrulama notları · {validationNotes.length}</summary>
+          <ul>
+            {validationNotes.map((note) => <li key={note}>{format(note)}</li>)}
+          </ul>
+        </details>
+      )}
       <h3>İlk şemada yer alacak birimler</h3>
       {architecture.components.length ? (
         <ul>
@@ -168,7 +183,7 @@ export function InitialDesignPlan({ job, modelSettings, onJob }) {
         </Button>
         <Button
           className="primary"
-          disabled={working || !!feedback}
+          disabled={working || !!feedback || !canDraw}
           onClick={() => submit(false)}
         >
           Onayla ve ilk şemayı oluştur

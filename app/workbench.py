@@ -23,6 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .llm_client import FixtureClient, LLMClient, LLMError
+from .design_plan import has_grounded_units, prepare_design_plan
 from .models import FinalModel, AnalysisResult, ArchitectureModel
 from .requirement_catalog import RequirementEntry
 from .review_topics import fingerprint
@@ -404,6 +405,8 @@ def create_app(data_dir=None, dist_dir=None):
                 raise ValueError('Güncel çizim planını aynı model profiliyle açın.')
             if body.plan_first != bool(feedback):
                 raise ValueError('Planı değiştirmek için düzeltmenizi yazın veya çizimi onaylayın.')
+            if not body.plan_first and not has_grounded_units(plan_job['design_plan']):
+                raise ValueError('İlk çizim için TİD dayanağı olan en az bir birim gerekli. Çizim planını güncelleyin.')
         elif feedback or (body.plan_first and (body.demo or body.resume_job_id)):
             raise ValueError('Çizim planı yeni bir canlı belge üzerinden hazırlanır.')
         previous = None
@@ -474,10 +477,13 @@ def create_app(data_dir=None, dist_dir=None):
                     on_progress=lambda calls: record_transport(job,calls))
                 approved = plan_job.get('design_plan') if plan_job else None
                 if body.plan_first:
-                    from .design_plan import prepare_design_plan
                     progress('TİD okunuyor, onay için çizim planı hazırlanıyor.')
                     result = prepare_design_plan(client, source, previous=approved, feedback=feedback)
-                    job.update(status='plan_ready', design_plan=result, message='Çizim planı onay bekliyor.')
+                    drawable = has_grounded_units(result)
+                    if not drawable and approved and has_grounded_units(approved):
+                        raise LLMError('EXTRACTION_EVIDENCE', 'Yeni planda TİD dayanağı olan birim bulunamadı. Önceki planı açıp düzeltme isteğinizi yeniden gönderebilirsiniz.')
+                    message = 'Çizim planı onay bekliyor.' if drawable else 'Çizim planı düzeltme bekliyor.'
+                    job.update(status='plan_ready', design_plan=result, message=message)
                     return
                 final = run(str(source), str(out), client, two_pass=two_pass, progress=progress,
                             resume_from=resume_from, approved_plan=approved)

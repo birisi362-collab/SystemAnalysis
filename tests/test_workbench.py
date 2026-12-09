@@ -220,6 +220,19 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(self.client.post('/api/projects/'+p['id']+'/changes',json=cmd,headers=self.headers).status_code,200)
         self.assertEqual(self.client.post('/api/projects/'+p['id']+'/changes',json=cmd,headers=self.headers).status_code,409)
 
+    def start_analysis(self, **body):
+        return self.client.post('/api/analysis', json=body, headers=self.headers)
+
+    def await_analysis(self, response):
+        self.assertEqual(response.status_code, 200, response.text)
+        job = response.json()
+        for _ in range(100):
+            if job['status'] not in ('queued', 'running'):
+                return job
+            time.sleep(.02)
+            job = self.client.get('/api/jobs/' + job['id']).json()
+        self.fail('Job did not finish')
+
     def test_first_diagram_uses_latest_approved_plan_and_option_leaves_tid_unchanged(self):
         tid = self.root/'inventory.txt'
         quote = 'Stok kaydı Depo Uygulaması ve Bildirim Hizmeti üzerinden izlenir.'
@@ -255,36 +268,33 @@ class ApiTests(unittest.TestCase):
         revised['architecture']['connections'].append(
             dict(id='status', source='notice', target='inventory', label='Bildirim durumu', evidence=[])
         )
+        incomplete = copy.deepcopy(initial)
+        for unit in incomplete['architecture']['components']:
+            unit['evidence'] = []
         model = Mock(calls=[])
         model.settings.return_value = {}
-        model.extract_json.side_effect = [initial, revised]
-
-        def start(**body):
-            return self.client.post('/api/analysis', json=body, headers=self.headers)
-
-        def wait(response):
-            self.assertEqual(response.status_code, 200, response.text)
-            job = response.json()
-            for _ in range(100):
-                if job['status'] not in ('queued', 'running'):
-                    return job
-                time.sleep(.02)
-                job = self.client.get('/api/jobs/' + job['id']).json()
-            self.fail('Job did not finish')
+        model.extract_json.side_effect = [initial, incomplete, revised]
 
         with patch('app.workbench.LLMClient', return_value=model):
-            planned = wait(start(input_path=str(tid), two_pass=False, plan_first=True))
+            planned = self.await_analysis(self.start_analysis(input_path=str(tid), two_pass=False, plan_first=True))
             self.assertEqual(planned['status'], 'plan_ready', planned)
             self.assertEqual(self.client.get('/api/bootstrap').json()['projects'], [])
             self.assertEqual(planned['design_plan']['plan']['questions'][0]['evidence'], evidence)
-            updated = wait(start(plan_job_id=planned['id'], plan_first=True, plan_feedback='Stok takibini açıkça yaz.'))
+            discarded = self.await_analysis(self.start_analysis(
+                plan_job_id=planned['id'], plan_first=True, plan_feedback='Adları kısalt.',
+            ))
+            self.assertEqual(discarded['status'], 'failed', discarded)
+            self.assertIn('Önceki planı açıp', discarded['message'])
+            updated = self.await_analysis(self.start_analysis(
+                plan_job_id=planned['id'], plan_first=True, plan_feedback='Stok takibini açıkça yaz.',
+            ))
             self.assertEqual(updated['status'], 'plan_ready', updated)
-            self.assertEqual(start(plan_job_id=planned['id']).status_code, 409)
+            self.assertEqual(self.start_analysis(plan_job_id=planned['id']).status_code, 409)
             self.assertEqual(self.client.get('/api/bootstrap').json()['projects'], [])
             self.assertIn('Stok takibini açıkça yaz.', model.extract_json.call_args.args[1])
-            approved = wait(start(plan_job_id=updated['id']))
+            approved = self.await_analysis(self.start_analysis(plan_job_id=updated['id']))
             self.assertEqual(approved['status'], 'completed', approved)
-            self.assertEqual(model.extract_json.call_count, 2)
+            self.assertEqual(model.extract_json.call_count, 3)
         project_url = '/api/projects/' + approved['project_id']
         project = self.client.get(project_url).json()
         architecture = project['state']['architecture']
@@ -310,6 +320,93 @@ class ApiTests(unittest.TestCase):
         self.assertEqual(undone.status_code, 200, undone.text)
         self.assertEqual(undone.json()['state']['architecture'], architecture)
         self.assertEqual(undone.json()['topics'][0]['status'], 'open')
+
+    def test_plan_preserves_verified_architecture_when_part_of_model_output_is_wrong(self):
+        tid = self.root/'inventory.txt'
+        quote = 'Depo uygulaması bildirim hizmetine stok güncellemesi gönderir.'
+        tid.write_text('TID-01: ' + quote, encoding='utf-8')
+        citation = dict(requirement_id='TID-01', quote=quote)
+        alias = dict(requirement_id='TID-99', quote=quote)
+        invalid = dict(requirement_id='TID-01', quote='Kaynakta bulunmayan alıntı')
+        architecture = dict(system_name='Envanter', components=[
+            dict(id='depot', name='Depo', evidence=[citation, invalid]),
+            dict(id='notifications', name='Bildirim hizmeti', evidence=[alias]),
+            dict(id='unknown', name='Ek sistem', evidence=[invalid]),
+        ], connections=[
+            dict(id='stock-update', source='depot', target='notifications', evidence=[citation], protocol='Ethernet'),
+            dict(id='extra', source='depot', target='unknown', evidence=[citation]),
+        ])
+        question = dict(id='update-interval', question='Bildirim zamanını belirleyelim mi?',
+                        rationale='TİD zaman aralığını tanımlamıyor.', evidence=[alias, invalid],
+                        component_ids=['depot', 'unknown'], connection_ids=['stock-update', 'extra'],
+                        options=[
+                            dict(label='İlk şemayı koru', consequence='Mevcut çizim korunur.'),
+                            dict(label='Ek sisteme ilet', consequence='Yeni hat açılır.', changes=[
+                                dict(action='add', kind='connection', id='routed',
+                                     value=dict(source='depot', target='unknown')),
+                            ]),
+                        ])
+        model = Mock(calls=[])
+        model.settings.return_value = {}
+        model.extract_json.return_value = dict(summary='Envanter', architecture=architecture,
+                                               questions=[question, {**question, 'id': 'bad', 'evidence': [invalid]}])
+        with patch('app.workbench.LLMClient', return_value=model):
+            job = self.await_analysis(self.start_analysis(input_path=str(tid), two_pass=False, plan_first=True))
+            self.assertEqual(job['status'], 'plan_ready', job)
+            design = job['design_plan']
+            checked = design['plan']['architecture']
+            self.assertEqual([unit['id'] for unit in checked['components']], ['depot', 'notifications'])
+            self.assertEqual([unit['evidence'] for unit in checked['components']], [[citation], [citation]])
+            self.assertEqual([edge['id'] for edge in checked['connections']], ['stock-update'])
+            self.assertIsNone(checked['connections'][0]['protocol'])
+            result = design['plan']['questions']
+            self.assertEqual(len(result), 1)
+            self.assertEqual(result[0]['evidence'], [citation])
+            self.assertEqual(result[0]['component_ids'], ['depot'])
+            self.assertEqual(result[0]['connection_ids'], ['stock-update'])
+            self.assertEqual([option['label'] for option in result[0]['options']], ['İlk şemayı koru'])
+            self.assertTrue(any('Ek sistem' in note for note in design['validation_notes']))
+            self.assertTrue(any('protokolü' in note for note in design['validation_notes']))
+            self.assertTrue(any('seçeneği' in note for note in design['validation_notes']))
+            self.assertEqual(self.client.get('/api/bootstrap').json()['projects'], [])
+            drawn = self.await_analysis(self.start_analysis(plan_job_id=job['id']))
+        self.assertEqual(drawn['status'], 'completed', drawn)
+        self.assertEqual(model.extract_json.call_count, 1)
+        project = self.client.get('/api/projects/' + drawn['project_id']).json()
+        self.assertEqual(project['state']['architecture'], checked)
+        self.assertEqual(project['original']['run_metadata']['approved_design_plan']['validation_notes'],
+                         design['validation_notes'])
+
+    def test_plan_without_a_verified_unit_can_be_revised_but_cannot_be_drawn(self):
+        tid = self.root/'inventory.txt'
+        quote = 'Depo uygulaması stok kaydını izler.'
+        tid.write_text(f'TID-01: {quote}\nTID-02: {quote}', encoding='utf-8')
+        initial = dict(summary='Envanter', architecture=dict(system_name='Envanter', components=[
+            dict(id='depot', name='Depo', evidence=[dict(requirement_id='TID-99', quote=quote)]),
+        ], connections=[]))
+        revised = copy.deepcopy(initial)
+        revised['architecture']['components'][0]['evidence'][0]['requirement_id'] = 'TID-01'
+        model = Mock(calls=[])
+        model.settings.return_value = {}
+        model.extract_json.side_effect = [initial, revised]
+        with patch('app.workbench.LLMClient', return_value=model):
+            job = self.await_analysis(self.start_analysis(input_path=str(tid), plan_first=True, two_pass=False))
+            self.assertEqual(job['status'], 'plan_ready', job)
+            self.assertEqual(job['design_plan']['plan']['architecture']['components'], [])
+            self.assertIn('düzeltme', job['message'])
+            rejected = self.start_analysis(plan_job_id=job['id'])
+            self.assertEqual(rejected.status_code, 422)
+            self.assertIn('en az bir birim', rejected.json()['detail'])
+            self.assertEqual(model.extract_json.call_count, 1)
+            self.assertEqual(self.client.get('/api/bootstrap').json()['projects'], [])
+            updated = self.await_analysis(self.start_analysis(
+                plan_job_id=job['id'], plan_first=True, plan_feedback='Depo birimi için TID-01 maddesini kullan.',
+            ))
+            self.assertEqual(updated['status'], 'plan_ready', updated)
+            self.assertEqual(updated['design_plan']['plan']['architecture']['components'][0]['id'], 'depot')
+            drawn = self.await_analysis(self.start_analysis(plan_job_id=updated['id']))
+            self.assertEqual(drawn['status'], 'completed', drawn)
+            self.assertEqual(model.extract_json.call_count, 2)
 
     def test_finding_closure_and_export_keep_reason_without_automatic_tasks(self):
         p=self.client.post('/api/projects/import',json={'path':str(self.source)},headers=self.headers).json()

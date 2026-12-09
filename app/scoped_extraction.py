@@ -106,7 +106,7 @@ def extraction_prompt(group, known_nodes, *, include_schema=True):
     return f'{prompt}\nJSON shape: {SCHEMA}' if include_schema else prompt
 
 
-def grounded_fragment(part, group):
+def grounded_fragment(part, group, *, allow_uncited=False, allow_empty=False):
     sources = {e.requirement_id: normalize(e.text) for e in group}
     warnings = []
     if len({node.id for node in part.components}) != len(part.components):
@@ -118,21 +118,21 @@ def grounded_fragment(part, group):
     for node in part.components:
         evidence = [ev for ev in node.evidence if normalize(ev.quote)
                     and normalize(ev.quote) in sources.get(ev.requirement_id, '')]
-        if evidence:
+        if evidence or (allow_uncited and not node.evidence):
             nodes.append(node.model_copy(update={'evidence': evidence}))
-        if not evidence or len(evidence) != len(node.evidence):
+        if (not evidence and not allow_uncited) or len(evidence) != len(node.evidence):
             warnings.append('EXTRACTION_EVIDENCE')
     ids = {node.id for node in nodes}
     edges = []
     for edge in part.connections:
         evidence = [ev for ev in edge.evidence if normalize(ev.quote)
                     and normalize(ev.quote) in sources.get(ev.requirement_id, '')]
-        if not evidence or len(evidence) != len(edge.evidence):
+        if (not evidence and not allow_uncited) or len(evidence) != len(edge.evidence):
             warnings.append('EXTRACTION_EVIDENCE')
         if edge.source not in ids or edge.target not in ids:
             warnings.append('EXTRACTION_ENDPOINT')
             continue
-        if evidence:
+        if evidence or (allow_uncited and not edge.evidence):
             protocol = edge.protocol
             technologies = protocols(protocol)
             quotes = ' '.join(ev.quote for ev in evidence)
@@ -143,11 +143,11 @@ def grounded_fragment(part, group):
                 r'(?<!\w)' + re.escape(field_key(protocol)) +
                 r'\s+(?:kullanılma(?:z|yacaktır|malıdır)|yasaktır|is (?:forbidden|prohibited|not used))\b',
                 field_key(quotes))
-            if protocol and (not supported or denied):
+            if evidence and protocol and (not supported or denied):
                 protocol = None
                 warnings.append('EXTRACTION_PROTOCOL')
             edges.append(edge.model_copy(update={'evidence': evidence, 'protocol': protocol}))
-    if not nodes and (part.components or part.connections):
+    if not nodes and (part.components or part.connections) and not allow_empty:
         raise LLMError('EXTRACTION_EVIDENCE', 'Doğrulanabilir kaynak dayanağı olan mimari öğesi gelmedi.')
     return part.model_copy(update={'components': nodes, 'connections': edges, 'requirement_coverage': []}), sorted(set(warnings))
 
