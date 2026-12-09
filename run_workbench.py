@@ -10,6 +10,12 @@ import threading
 from urllib.parse import urlsplit
 import webbrowser
 
+from app.workbench_version import workbench_revision
+
+
+class OutdatedWorkbench(RuntimeError):
+    """A process for this workbench is serving different backend code."""
+
 
 def instance_json(url, path, limit=4096):
     # Direct loopback HTTP avoids proxy and certificate-store initialization.
@@ -58,12 +64,17 @@ def existing_workbench(url, data_dir):
     try:
         status,info=instance_json(url,'/api/instance')
         if status==404:
-            return legacy_workbench(url,data_dir)
+            if legacy_workbench(url,data_dir):
+                raise OutdatedWorkbench
+            return False
         if status!=200 or not isinstance(info,dict):
             return False
-        return (info.get('app')=='system-architecture-analyzer-workbench'
-                and Path(info.get('root', '')).resolve()==Path(__file__).parent.resolve()
-                and Path(info.get('data_dir', '')).resolve()==data_dir)
+        same_workspace = (info.get('app')=='system-architecture-analyzer-workbench'
+                          and Path(info.get('root', '')).resolve()==Path(__file__).parent.resolve()
+                          and Path(info.get('data_dir', '')).resolve()==data_dir)
+        if same_workspace and info.get('revision') != workbench_revision():
+            raise OutdatedWorkbench
+        return same_workspace
     except (OSError, ValueError, TypeError):
         return False
 
@@ -100,7 +111,14 @@ def main():
     url = f'http://127.0.0.1:{args.port}'
     data_dir = (args.data_dir or Path(__file__).parent/'workbench_data').resolve()
     if port_in_use(args.port):
-        if existing_workbench(url, data_dir):
+        try:
+            existing = existing_workbench(url, data_dir)
+        except OutdatedWorkbench:
+            raise SystemExit(
+                'Bu çalışma klasöründe uygulamanın önceki sürümü çalışıyor. '
+                'Açık uygulama terminalini Ctrl+C ile durdurup run_app.bat dosyasını yeniden çalıştırın.'
+            ) from None
+        if existing:
             print(f'Uygulama zaten çalışıyor. Mevcut uygulama: {url}\nVeriler: {data_dir}')
             if not args.no_browser:
                 webbrowser.open(url)

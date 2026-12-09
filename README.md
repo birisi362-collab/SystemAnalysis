@@ -28,7 +28,7 @@ Ardından:
 
 Sonraki açılışlarda **`run_app.bat` dosyasına çift tıklamak yeterlidir**. Tarayıcı otomatik açılır. Uygulamayı kapatmak için açılan terminalde **Ctrl+C** kullanın. `py` komutu bulunmuyorsa sanal ortamı kurulu Python 3.12'nin tam yoluyla oluşturun.
 
-Başlatıcı `.venv-workbench` ortamını öncelikle seçer ve sunucuyu açmadan önce güvenli bağlantı ortamını kontrol eder. Aynı proje ve veri klasörüyle uygulama zaten çalışıyorsa mevcut uygulamayı açar.
+Başlatıcı `.venv-workbench` ortamını öncelikle seçer ve sunucuyu açmadan önce güvenli bağlantı ortamını kontrol eder. Aynı sürüm, proje ve veri klasörüyle uygulama çalışıyorsa mevcut uygulamayı açar. Kod güncellendiyse açık terminali Ctrl+C ile durdurup `run_app.bat` dosyasını yeniden çalıştırın.
 
 Alternatif başlatma ve farklı port:
 

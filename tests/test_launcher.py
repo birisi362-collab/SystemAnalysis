@@ -20,11 +20,27 @@ class LauncherTests(unittest.TestCase):
         self.assertEqual(probe.call_count,1)
 
     def test_second_launch_opens_existing_app_without_starting_another_server(self):
-        with patch('sys.argv',['run_workbench.py']), patch.object(run_workbench,'port_in_use',return_value=True), patch.object(run_workbench,'existing_workbench',return_value=True), patch.object(run_workbench.webbrowser,'open') as browser, patch('uvicorn.run') as server, patch('sys.stdout',new_callable=io.StringIO) as output:
+        root = Path(run_workbench.__file__).parent.resolve()
+        info = dict(app='system-architecture-analyzer-workbench', root=str(root),
+                    data_dir=str(root/'workbench_data'), revision=run_workbench.workbench_revision())
+        with patch('sys.argv',['run_workbench.py']), patch.object(run_workbench,'port_in_use',return_value=True), patch.object(run_workbench,'instance_json',return_value=(200,info)), patch.object(run_workbench.webbrowser,'open') as browser, patch('uvicorn.run') as server, patch('sys.stdout',new_callable=io.StringIO) as output:
             run_workbench.main()
         browser.assert_called_once_with('http://127.0.0.1:8766')
         server.assert_not_called()
         self.assertIn('zaten çalışıyor',output.getvalue())
+
+    def test_previous_server_in_same_directory_requires_restart(self):
+        root = Path(run_workbench.__file__).parent.resolve()
+        info = dict(app='system-architecture-analyzer-workbench', root=str(root),
+                    data_dir=str(root/'workbench_data'))
+        with patch('sys.argv', ['run_workbench.py']), \
+                patch.object(run_workbench, 'port_in_use', return_value=True), \
+                patch.object(run_workbench, 'instance_json', return_value=(200, info)), \
+                patch.object(run_workbench.webbrowser, 'open') as browser, patch('uvicorn.run') as server:
+            with self.assertRaisesRegex(SystemExit, 'Ctrl\\+C'):
+                run_workbench.main()
+        browser.assert_not_called()
+        server.assert_not_called()
 
     def test_other_service_is_not_opened_or_stopped(self):
         with patch('sys.argv',['run_workbench.py','--no-browser']), patch.object(run_workbench,'port_in_use',return_value=True), patch.object(run_workbench,'existing_workbench',return_value=False), patch.object(run_workbench.webbrowser,'open') as browser, patch('uvicorn.run') as server:

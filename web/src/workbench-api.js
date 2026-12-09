@@ -9,6 +9,48 @@ export class ApiError extends Error {
   }
 }
 
+const requestFieldLabels = {
+  input_path: "belge yolu",
+  name: "dosya adı",
+  profile: "model profili",
+  model: "model adı",
+  base_url: "sunucu adresi",
+  api_key: "API anahtarı",
+  timeout: "süre sınırı",
+  request_timeout: "istek başına bekleme süresi",
+  analysis_timeout: "toplam analiz süresi",
+  max_tokens: "çıktı token sınırı",
+  plan_feedback: "plan düzeltmesi",
+  plan_job_id: "çizim planı",
+  message: "sohbet mesajı",
+  actor: "mühendis adı",
+  reason: "değişiklik gerekçesi",
+  commands: "değişiklik paketi",
+};
+
+function validationMessage(details) {
+  const planFields = ["plan_first", "plan_job_id", "plan_feedback"];
+  if (
+    details.some(
+      (error) =>
+        error?.type === "extra_forbidden" &&
+        error.loc?.[0] === "body" &&
+        planFields.includes(error.loc[1]),
+    )
+  ) {
+    return "Çalışan sunucu çizim planını desteklemiyor. Açık uygulama terminalini Ctrl+C ile durdurup run_app.bat ile yeniden açın.";
+  }
+  const labels = new Set();
+  for (const error of details) {
+    const field = error?.loc?.[1];
+    if (Object.hasOwn(requestFieldLabels, field))
+      labels.add(requestFieldLabels[field]);
+  }
+  return labels.size
+    ? `Lütfen ${[...labels].join(", ")} alanlarını kontrol edin.`
+    : "İstek alanları sunucunun beklediği biçime uymuyor (HTTP 422).";
+}
+
 export async function api(path, body, raw = false, renewed = false) {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), 15000);
@@ -44,7 +86,7 @@ export async function api(path, body, raw = false, renewed = false) {
     response.status === 403 &&
     !renewed &&
     body !== undefined &&
-    typeof result.detail === "string" &&
+    typeof result?.detail === "string" &&
     result.detail.includes("oturumu yenilenmiş")
   ) {
     const bootstrap = await api("/bootstrap");
@@ -53,9 +95,11 @@ export async function api(path, body, raw = false, renewed = false) {
   }
   if (!response.ok)
     throw new ApiError(
-      typeof result.detail === "string"
+      typeof result?.detail === "string"
         ? result.detail
-        : "Alanları kontrol edin.",
+        : response.status === 422 && Array.isArray(result?.detail)
+          ? validationMessage(result.detail)
+          : `Uygulama isteği tamamlayamadı (HTTP ${response.status}).`,
       "HTTP_" + response.status,
     );
   return result;

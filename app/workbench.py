@@ -35,6 +35,7 @@ from .engineering_workspace import current_document, workspace_fingerprint, engi
 from .workspace_assistant import DESIGN_SESSION_MODES, assistant_prompt, run_assistant, assistant_failure, proposal_mode
 from .tid_export import export_tid
 from .transport_diagnostics import summarize_calls
+from .workbench_version import workbench_revision
 
 
 class FrontendStaticFiles(StaticFiles):
@@ -198,11 +199,13 @@ def create_app(data_dir=None, dist_dir=None):
     api = FastAPI(title='Mimari Atölyesi', docs_url=None, redoc_url=None, lifespan=lifespan)
     api.state.store = store
     api.state.token = token
+    revision = workbench_revision()
     api.add_middleware(TrustedHostMiddleware, allowed_hosts=['localhost', '127.0.0.1', 'testserver'])
 
     @api.get('/api/instance')
     def instance():
-        return dict(app='system-architecture-analyzer-workbench', root=str(ROOT.resolve()), data_dir=str(store.path.parent.resolve()))
+        return dict(app='system-architecture-analyzer-workbench', root=str(ROOT.resolve()),
+                    data_dir=str(store.path.parent.resolve()), revision=revision)
 
     @api.middleware('http')
     async def local_requests(request: Request, call_next):

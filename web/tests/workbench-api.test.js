@@ -50,6 +50,64 @@ test("only a rejected expired session token is refreshed before a mutation retry
   }
 });
 
+test("a previous server rejecting drawing plan fields prompts a restart", async () => {
+  const original = globalThis.fetch;
+  let requests = 0;
+  globalThis.fetch = async () => {
+    requests++;
+    return {
+      status: 422,
+      ok: false,
+      json: async () => ({
+        detail: [{ type: "extra_forbidden", loc: ["body", "plan_first"] }],
+      }),
+    };
+  };
+  try {
+    await assert.rejects(
+      api("/analysis", { plan_first: true }),
+      /Ctrl\+C.*run_app\.bat/,
+    );
+    assert.equal(requests, 1);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("validation errors identify settings without displaying submitted values", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => ({
+    status: 422,
+    ok: false,
+    json: async () => ({
+      detail: [
+        {
+          type: "greater_than_equal",
+          loc: ["body", "request_timeout"],
+          input: 0,
+        },
+        {
+          type: "string_type",
+          loc: ["body", "api_key"],
+          input: { token: "TEST_SECRET" },
+        },
+      ],
+    }),
+  });
+  try {
+    await assert.rejects(
+      api("/analysis", {}),
+      (e) =>
+        e.code === "HTTP_422" &&
+        e.message.includes("istek başına bekleme süresi") &&
+        e.message.includes("API anahtarı") &&
+        !e.message.includes("TEST_SECRET"),
+    );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("job polling waits for each read, backs off on outage and recovers the existing job", async () => {
   let resolveRead,
     reads = 0;
