@@ -139,12 +139,8 @@ SOURCE REQUIREMENTS
 {catalog}
 ===================
 
-Before producing JSON, perform an internal checklist for every connection:
-- identify the literal source and target from the sentence meaning;
-- identify any explicit protocol/interface;
-- attach the exact requirement ID as evidence;
-- do not omit a named protocol.
-Then return ONLY valid JSON with this structure:
+Use the source names in their original language. Preserve distinct flows, their directions, protocols and exact evidence.
+Return only valid JSON with this structure:
 {{
   "system_name": "string",
   "purpose": "string or null",
@@ -212,6 +208,7 @@ Return ONLY valid JSON with this structure:
       "type": "contradiction|missing_interface|missing_connection|ambiguous|traceability|classification|other",
       "title": "short title",
       "description": "specific evidence-backed explanation",
+      "missing_component": "exact component name or ID if claiming it is absent from the diagram, otherwise null",
       "evidence": [
         {{"requirement_id": "REQ-3.1", "quote": "short quote"}}
       ],

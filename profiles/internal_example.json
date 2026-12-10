@@ -2,6 +2,7 @@
   "base_url": "https://YOUR-INTERNAL-LLM-HOST/v1",
   "model": "YOUR-EXACT-MODEL-ID",
   "api_key_env": "INTERNAL_LLM_API_KEY",
+  "scoped_review": true,
   "json_mode": false,
   "timeout": 180,
   "max_tokens": 8192,

@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { Upload, FolderOpen, Play, LoaderCircle } from "lucide-react";
 import { Button, Field, api } from "./workspace-ui.jsx";
+import { readableText } from "./review-labels.js";
 import { HistoryChanges } from "./history-changes.jsx";
 
 export function StartPanel({
@@ -11,25 +12,22 @@ export function StartPanel({
   onClose,
   reevaluate = false,
   retryJob = null,
+  resumeJob = null,
+  modelSettings,
+  onModelSettings,
 }) {
   const [value, setValue] = useState({
-      profile:
-        retryJob?.profile ||
-        bootstrap.profiles.find((p) => p.id === "openrouter_nemotron")?.id ||
-        bootstrap.profiles[0]?.id ||
-        "",
       input_path: "",
-      api_key: "",
-      two_pass: true,
       demo: false,
-      max_tokens: retryJob?.max_tokens || 32768,
       ...(retryJob ? { retry_job_id: retryJob.id } : {}),
-      timeout: retryJob?.timeout || 600,
-      ...(retryJob?.model ? { model: retryJob.model } : {}),
+      ...(resumeJob ? { resume_job_id: resumeJob.id } : {}),
     }),
     [filename, setFilename] = useState(""),
     [working, setWorking] = useState(false),
     [error, setError] = useState("");
+  const profile =
+    resumeJob?.profile || retryJob?.profile || modelSettings.profile;
+  const twoPass = value.two_pass ?? false;
   const set = (k, v) => setValue((s) => ({ ...s, [k]: v }));
   const receive = async (file) => {
     if (!file) return;
@@ -72,15 +70,17 @@ export function StartPanel({
         {reevaluate
           ? retryJob
             ? "Geçerli sonuçlar korunacak; yalnızca eksik bölümler veya kullanılamayan sonuçların geldiği bölümler yeniden incelenecek. Tasarım değiştiyse yeni değerlendirme başlatın."
-            : "Güncel tasarım parça parça incelenir ve bölümler arası ilişkiler ayrıca değerlendirilir. Düzenlemeleriniz çalışma alanında kalır."
-          : "Belgenizi seçin veya kaydedilmiş bir çalışmayı açın."}
+            : "Güncel TİD ve şema birlikte incelenir. Gerekirse inceleme kaynak gruplarına ayrılır."
+          : resumeJob
+            ? `${resumeJob.input_name} belgesinin tamamlanmamış grupları işlenecek.`
+            : "Belgenizi seçin veya kaydedilmiş bir çalışmayı açın."}
       </p>
       {error && (
         <div className="banner error" role="alert">
           {error}
         </div>
       )}
-      {!reevaluate && (
+      {!reevaluate && !resumeJob && (
         <>
           <label
             className="document-upload"
@@ -115,7 +115,11 @@ export function StartPanel({
           try {
             const job = await api(
               reevaluate ? `/projects/${project.id}/review` : "/analysis",
-              value,
+              {
+                ...value,
+                ...(!reevaluate && { two_pass: twoPass }),
+                ...modelSettings.getSettings(profile),
+              },
             );
             onJob(job);
             onClose();
@@ -128,27 +132,31 @@ export function StartPanel({
       >
         <Field label="Model profili">
           <select
-            value={value.profile}
-            onChange={(e) => set("profile", e.target.value)}
+            value={profile}
+            disabled={!!retryJob || !!resumeJob}
+            onChange={(e) => modelSettings.select(e.target.value)}
           >
             {bootstrap.profiles.map((p) => (
               <option value={p.id} key={p.id}>
-                {p.id} · {p.model}
+                {modelSettings.getSettings(p.id).model || p.id}
               </option>
             ))}
           </select>
         </Field>
-        <details>
-          <summary>Bağlantı ve gelişmiş seçenekler</summary>
-          <Field label="API anahtarı (yerel ayar varsa boş bırakın)">
+        <Button onClick={onModelSettings}>Model Ayarları</Button>
+        {!reevaluate && (
+          <label className="check">
             <input
-              type="password"
-              autoComplete="off"
-              value={value.api_key}
-              onChange={(e) => set("api_key", e.target.value)}
+              type="checkbox"
+              checked={twoPass}
+              onChange={(e) => set("two_pass", e.target.checked)}
             />
-          </Field>
-          {!reevaluate && (
+            İlk mimariden sonra ikinci tur değerlendirme yap
+          </label>
+        )}
+        <details>
+          <summary>Belge seçenekleri</summary>
+          {!reevaluate && !resumeJob && (
             <Field label="Yerel belge yolu">
               <input
                 value={value.input_path}
@@ -156,60 +164,7 @@ export function StartPanel({
               />
             </Field>
           )}
-          <Field label="Sunucu adresi (isteğe bağlı)">
-            <input
-              value={value.base_url || ""}
-              onChange={(e) => set("base_url", e.target.value)}
-            />
-          </Field>
-          <Field label="Model adı (isteğe bağlı)">
-            <input
-              value={value.model || ""}
-              onChange={(e) => set("model", e.target.value)}
-            />
-          </Field>
-          <Field label="Çıktı token sınırı">
-            <input
-              type="number"
-              min={512}
-              max={65536}
-              step={512}
-              required
-              value={value.max_tokens}
-              onChange={(e) =>
-                set(
-                  "max_tokens",
-                  e.target.value === "" ? "" : Number(e.target.value),
-                )
-              }
-            />
-          </Field>
-          <p className="micro">
-            Sınır her model çağrısı içindir. Büyük değerlendirmeler otomatik
-            bölünür. Küçük bir bölüm de kesilirse sağlayıcının desteklediği
-            ölçüde sınırı artırabilirsiniz.
-          </p>
-          <Field label="Toplam süre sınırı (saniye)">
-            <input
-              type="number"
-              min={10}
-              max={1800}
-              step={10}
-              required
-              value={value.timeout}
-              onChange={(e) =>
-                set(
-                  "timeout",
-                  e.target.value === "" ? "" : Number(e.target.value),
-                )
-              }
-            />
-          </Field>
-          <p className="micro">
-            Süre bütün değerlendirme içindir. Sınırda tamamlanan sonuçlar
-            korunur; kalan bölümler ayrıca sürdürülebilir.
-          </p>
-          {!reevaluate && (
+          {!reevaluate && !resumeJob && (
             <label className="check">
               <input
                 type="checkbox"
@@ -225,13 +180,18 @@ export function StartPanel({
           className="primary"
           icon={working ? LoaderCircle : Play}
           disabled={
-            working || (!reevaluate && !value.input_path && !value.demo)
+            working ||
+            (!reevaluate && !resumeJob && !value.input_path && !value.demo)
           }
         >
-          {reevaluate ? "Yeni değerlendirme iste" : "Analizi başlat"}
+          {reevaluate
+            ? "Yeni değerlendirme iste"
+            : resumeJob
+              ? "Analize devam et"
+              : "Analizi başlat"}
         </Button>
       </form>
-      {!reevaluate && (
+      {!reevaluate && !resumeJob && (
         <>
           <h3>Kaydedilmiş çalışmalar</h3>
           {bootstrap.projects.map((p) => (
@@ -286,6 +246,10 @@ const actions = {
   import: "Çalışma açıldı",
   upsert_component: "Bileşen düzenlendi",
   upsert_connection: "Bağlantı düzenlendi",
+  apply_change_set: "Önizlenen değişiklik paketi",
+  upsert_source: "TİD maddesi düzenlendi",
+  delete_source: "TİD maddesi kaldırıldı",
+  upsert_assumption: "Varsayım kararı",
   delete_component: "Bileşen kaldırıldı",
   delete_connection: "Bağlantı kaldırıldı",
   apply_proposal: "Öneri uygulandı",
@@ -308,7 +272,7 @@ export function HistoryPanel({ project, onSelect }) {
           <strong>
             {actions[e.action] || "Önceki sürümde kaydedilen işlem"}
           </strong>
-          <p>{e.reason}</p>
+          <p>{readableText(e.reason, project)}</p>
           <small>
             {e.actor} · {new Date(e.at).toLocaleString("tr-TR")}
           </small>
