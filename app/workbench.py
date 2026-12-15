@@ -34,7 +34,7 @@ from .settings import ROOT, load_settings
 from .review_runner import run_review, review_incomplete, review_summary
 from .engineering_workspace import current_document, workspace_fingerprint, engineering_context
 from .workspace_assistant import (assistant_prompt, run_assistant, assistant_failure,
-                                  prepare_proposal_commands, proposal_mode)
+                                  prepare_proposal_commands, proposal_mode, IncompleteProposal)
 from .tid_export import export_tid
 from .transport_diagnostics import summarize_calls
 
@@ -254,7 +254,7 @@ def create_app(data_dir=None, dist_dir=None):
                 runs.append(dict(path=str(path.parent), name=data['architecture']['system_name'], run=path.parent.name, model=data.get('run_metadata', {}).get('settings', {}).get('model', 'Bilinmiyor')))
             except (OSError, ValueError, KeyError):
                 continue
-        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='1.0.6', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
+        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='1.0.7', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
 
     @api.get('/api/projects')
     def projects():
@@ -300,6 +300,27 @@ def create_app(data_dir=None, dist_dir=None):
                     and project['design_version'] <= turn.get('version', -1) < project['version']):
                 result.pop('proposal_error')
                 result['response_notice'] = 'Yalnızca yerleşim değişti. Öneriyi güncel şemada yeniden önizleyebilirsiniz.'
+            # Recover older TİD proposals locally only when the complete batch still validates.
+            commands = result.get('commands')
+            if (turn.get('imported') or turn.get('mode') not in ('tid', 'proposal')
+                    or not project['design_version'] <= turn.get('version', -1) <= project['version']
+                    or result.get('proposal_error') != 'Önerinin alanları eksik veya geçersiz. Düzenlemeyi daha açık tanımlayarak yeniden isteyin.'
+                    or not commands or not all(c.get('action') == 'upsert_source' for c in commands)):
+                continue
+            try:
+                edits = prepare_proposal_commands(commands, project['state'], turn['id'])
+                store.apply_commands(project['state'], project['original'], edits, turn['actor'], turn['message'])
+            except IncompleteProposal as exc:
+                result.update(commands=exc.commands, questions=exc.questions, proposal_error=str(exc))
+            except ValidationError as exc:
+                field = '.'.join(map(str, exc.errors(include_input=False)[0]['loc']))
+                result['proposal_error'] = f'Öneride “{field}” alanı eksik veya geçersiz.'
+            except (ValueError, KeyError) as exc:
+                result['proposal_error'] = 'Öneri uygulanabilir değil: ' + str(exc)
+            else:
+                result.pop('proposal_error')
+                result['commands'] = edits
+                result['response_notice'] = 'Önceki TİD önerisi yeniden doğrulandı. Metni önizleyip onaylayabilirsiniz.'
         return turns
 
     @api.post('/api/projects/{pid}/assistant')
@@ -364,22 +385,29 @@ def create_app(data_dir=None, dist_dir=None):
                 result['commands'] = commands
                 if commands:
                     try:
-                        pending_ids = {c['value']['id'] for c in body.pending_commands}
-                        if any(c.get('action')=='upsert_assumption' and isinstance(c.get('value'), dict) and c['value'].get('id') in pending_ids for c in result['commands'][len(body.pending_commands):]):
+                        pending_ids = [c['value']['id'] for c in body.pending_commands]
+                        if any(c.get('action') == 'upsert_assumption' and isinstance(c.get('value'), dict)
+                               and (c.get('id') in pending_ids or c['value'].get('id') in pending_ids)
+                               for c in result['commands'][len(body.pending_commands):]):
                             raise ValueError('Model bekleyen mühendis kararını yeniden yazamaz. Kararınızı koruyarak yeni öneri isteyin.')
-                        commands = prepare_proposal_commands(commands, project['state']['architecture'])
+                        commands = prepare_proposal_commands(commands, project['state'], jid, previous_proposal)
                         result['commands'] = commands
-                        preview = store.preview(pid, body.version, commands, body.actor, body.message, assistant=True)
-                        if preview['changes']:
+                        preview = store.preview(pid, body.version, commands, body.actor, body.message, assistant=True) if commands else None
+                        if preview and preview['changes']:
                             result['preview'] = preview
                         else:
                             result['commands'] = []
                             result['response_notice'] = 'Önerilen alanlar güncel çalışmayla aynı. Uygulanacak bir değişiklik yok.'
+                    except IncompleteProposal as exc:
+                        result.update(commands=exc.commands, questions=exc.questions, proposal_error=str(exc))
                     except ConflictError as exc:
                         result['proposal_error'] = str(exc)
+                    except ValidationError as exc:
+                        field = '.'.join(map(str, exc.errors(include_input=False)[0]['loc']))
+                        result['proposal_error'] = f'Öneride “{field}” alanı eksik veya geçersiz.'
                     except (ValueError, KeyError) as exc:
-                        result['proposal_error'] = 'Önerinin alanları eksik veya geçersiz. Düzenlemeyi daha açık tanımlayarak yeniden isteyin.' if isinstance(exc, ValidationError) else 'Öneri uygulanabilir değil: '+str(exc)
-                elif proposal_mode(body.mode) and not result.get('response_notice'):
+                        result['proposal_error'] = 'Öneri uygulanabilir değil: '+str(exc)
+                elif proposal_mode(body.mode) and not result.get('response_notice') and not result.get('options') and '?' not in result['answer']:
                     result['response_notice'] = 'Bu yanıtta önizlenebilir bir değişiklik yok. Öneriyi geliştir ile devam edebilirsiniz.'
                 turn.update(status='completed', result=result)
                 job.update(status='completed', message='Asistan yanıtı hazır.')

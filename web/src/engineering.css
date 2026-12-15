@@ -868,3 +868,25 @@
 .link-builder summary { cursor: pointer; font-weight: 600; }
 .link-builder label { display: grid; gap: 4px; margin: 10px 0; font-size: 13px; }
 .link-builder :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; }
+
+.proposal-summary, .proposal-fields {
+  display: grid;
+  gap: 10px;
+  padding: 12px;
+  margin: 10px 0;
+  background: #f1f8f7;
+  border: 1px solid #c6e1dd;
+  border-radius: 10px;
+  overflow-wrap: anywhere;
+  list-style: none;
+}
+.proposal-summary li, .proposal-fields label { display: grid; gap: 4px; min-width: 0; }
+.proposal-summary b { font-size: 11px; color: #16635f; }
+.proposal-summary span {
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.proposal-fields select, .proposal-fields textarea { width: 100%; min-width: 0; }
+.proposal-fields > div { min-width: 0; }

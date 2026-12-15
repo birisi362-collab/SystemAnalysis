@@ -50,6 +50,7 @@ def source_labels(catalog):
     labels = {}
     for number, source in enumerate(catalog, 1):
         location = ', '.join(
+            f'Mühendis eklemesi · Madde {number}' if entry.startswith('engineer:') else
             entry.replace('line:', 'Satır ').replace('page:', 'Sayfa ')
             .replace('paragraph:', 'Paragraf ').replace('table:', 'Tablo ')
             .replace('row:', 'Satır ').replace('/', ' · ')

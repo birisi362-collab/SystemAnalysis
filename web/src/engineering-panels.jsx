@@ -378,7 +378,7 @@ export function ChangePreview({
               ? readableText(c.after?.text || c.before?.text, project)
               : c.kind === "requirement"
                 ? readableText(c.after?.original_id || c.before?.original_id) ||
-                  sourceName(project, c.id)
+                  (c.before ? sourceName(project, c.id) : "Yeni madde")
                 : c.kind === "connection"
                   ? connectionName(c.after || c.before, previewComponents)
                   : c.kind === "component"
@@ -456,7 +456,9 @@ export function ChangePreview({
                   : c.action === "upsert_component"
                     ? componentName(c.value)
                     : c.value?.requirement_id
-                      ? sourceName(project, c.value.requirement_id)
+                      ? c.id
+                        ? sourceName(project, c.value.requirement_id)
+                        : "Yeni TİD maddesi"
                       : "Düzenlenecek kayıt"}
             </strong>
             {c.action === "upsert_source" && (
@@ -1218,6 +1220,133 @@ export function AssumptionsPanel({ project, onCommands, onAssistant, busy }) {
   );
 }
 
+function ProposalFields({ result, project, busy, onPreview }) {
+  const [commands, setCommands] = useState(result.commands);
+  const units = new Map(
+    project.state.architecture.components.map((unit) => [unit.id, unit]),
+  );
+  for (const cmd of commands) {
+    if (cmd.action === "upsert_component") units.set(cmd.value.id, cmd.value);
+    if (cmd.action === "delete_component") units.delete(cmd.id);
+  }
+  const choices = [...units.values()];
+  function update(index, field, input) {
+    setCommands(
+      commands.map((cmd, i) =>
+        i === index ? { ...cmd, value: { ...cmd.value, [field]: input } } : cmd,
+      ),
+    );
+  }
+  const ready = result.questions.every(({ index, field }) => {
+    const item = commands[index].value;
+    if (field === "text") return item.text.trim().length > 0;
+    return item.source !== item.target && units.has(item[field]);
+  });
+  return (
+    <section className="proposal-fields" aria-label="Öneriyi tamamla">
+      {result.questions.map(({ index, field, message }) => {
+        const value = commands[index].value;
+        const other = field === "source" ? value.target : value.source;
+        const title = field === "source" ? "Gönderen" : "Alıcı";
+        return (
+          <div key={index + "-" + field}>
+            {field === "text" ? (
+              <label>
+                TİD maddesinin metni
+                <textarea
+                  rows={3}
+                  maxLength={50000}
+                  value={value.text}
+                  onChange={(e) => update(index, field, e.target.value)}
+                />
+              </label>
+            ) : (
+              <>
+                <p>{readableText(message, project)}</p>
+                <strong>
+                  {connectionName(value, choices)}
+                  {value.label && value.protocol ? " · " + value.protocol : ""}
+                </strong>
+                <label>
+                  {title}
+                  <select
+                    value={value[field]}
+                    onChange={(e) => update(index, field, e.target.value)}
+                  >
+                    <option value="">Birim seçin</option>
+                    {choices.map((unit, n) => (
+                      <option
+                        key={unit.id}
+                        value={unit.id}
+                        disabled={unit.id === other}
+                      >
+                        {componentName(unit)}
+                        {choices.some(
+                          (u) => u.id !== unit.id && u.name === unit.name,
+                        )
+                          ? " · " +
+                            (unit.description || unit.category || "Birim") +
+                            " (" +
+                            (n + 1) +
+                            ")"
+                          : ""}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </>
+            )}
+          </div>
+        );
+      })}
+      <Button
+        className="primary"
+        disabled={busy || !ready}
+        onClick={() => onPreview(commands)}
+      >
+        Tamamla ve önizle
+      </Button>
+    </section>
+  );
+}
+
+function ProposalSummary({ preview, project }) {
+  const changes = preview.changes.filter((c) =>
+    ["component", "connection", "requirement", "assumption"].includes(c.kind),
+  );
+  const units = [
+    ...changes
+      .filter((c) => c.kind === "component" && c.after)
+      .map((c) => c.after),
+    ...project.state.architecture.components,
+  ];
+  return (
+    <ul className="proposal-summary">
+      {changes.slice(0, 4).map((c) => {
+        const item = c.after || c.before;
+        const action = !c.before ? "Ekle" : !c.after ? "Kaldır" : "Güncelle";
+        let label = readableText(item.text, project);
+        if (c.kind === "component") label = componentName(item);
+        if (c.kind === "connection")
+          label =
+            connectionName(item, units) +
+            (item.label && item.protocol ? " · " + item.protocol : "");
+        return (
+          <li key={c.kind + c.id}>
+            <b>
+              {action} · {kinds[c.kind]}
+            </b>
+            <span>{label}</span>
+          </li>
+        );
+      })}
+      {changes.length > 4 && (
+        <li>Önizlemede {changes.length - 4} değişiklik daha var.</li>
+      )}
+    </ul>
+  );
+}
+
 export function AssistantPanel({
   project,
   bootstrap,
@@ -1235,6 +1364,7 @@ export function AssistantPanel({
   onContextChange,
   connectionError,
 }) {
+  const [applied, setApplied] = useState(null);
   const [message, setMessage] = useState(""),
     [mode, setMode] = useState("chat"),
     [proposalTurnId, setProposalTurnId] = useState(null),
@@ -1310,8 +1440,8 @@ export function AssistantPanel({
     onContextChange(turn.selection || null);
     composer.current?.focus();
   };
-  const reviseProposal = (turn) => {
-    setMessage("");
+  const reviseProposal = (turn, answer = "") => {
+    setMessage(answer);
     setMode(turn.mode);
     setProposalTurnId(turn.id);
     onContextChange(turn.selection || null);
@@ -1321,6 +1451,31 @@ export function AssistantPanel({
     !turn.imported &&
     turn.version >= (project.design_version ?? project.version) &&
     turn.version <= project.version;
+  async function previewTurn(turn, commands) {
+    const ok = await onCommands(
+      commands,
+      turn.message.slice(0, 5000),
+      project.version,
+      setError,
+    );
+    if (ok)
+      setApplied({
+        id: turn.id,
+        version: project.version + 1,
+        diagram: commands.some((c) =>
+          /_(component|connection)$/.test(c.action),
+        ),
+      });
+  }
+  function proposeTid() {
+    setMode("tid");
+    setProposalTurnId(null);
+    onContextChange(null);
+    setMessage(
+      "Kaydedilen şema değişikliklerini çalışma TİD’iyle karşılaştır. Eksik maddeleri eklemeyi ve etkilenen maddeleri güncellemeyi öner.",
+    );
+    composer.current?.focus();
+  }
   const contextLabel =
     context?.quote ||
     (context?.assumption_id
@@ -1413,9 +1568,11 @@ export function AssistantPanel({
                   <small>
                     Proje asistanı
                     {t.result.commands?.length && currentDesign(t)
-                      ? t.result.proposal_error
-                        ? " · Uygulanmadı"
-                        : " · Taslak, henüz uygulanmadı"
+                      ? t.result.questions?.length
+                        ? " · Bilgi bekliyor"
+                        : t.result.proposal_error
+                          ? " · Uygulanmadı"
+                          : " · Taslak, henüz uygulanmadı"
                       : ""}
                   </small>
                   <p className="preserve-text">
@@ -1438,31 +1595,69 @@ export function AssistantPanel({
                       <p>{c.quote}</p>
                     </blockquote>
                   ))}
-                  {t.result.proposal_error && (
+                  {applied?.id === t.id &&
+                  applied.version ===
+                    (project.design_version ?? project.version) ? (
+                    <div className="proposal-fields">
+                      <strong>Değişiklikler uygulandı</strong>
+                      {applied.diagram && (
+                        <Button disabled={busy || running} onClick={proposeTid}>
+                          Şemaya göre TİD öner
+                        </Button>
+                      )}
+                    </div>
+                  ) : !currentDesign(t) && t.result.commands?.length ? (
+                    <p className="micro">
+                      Öneri sürüm {t.version} için hazırlandı. Güncel sürüm{" "}
+                      {project.version}.
+                    </p>
+                  ) : t.result.questions?.length && currentDesign(t) ? (
+                    <ProposalFields
+                      result={t.result}
+                      project={project}
+                      busy={busy || running}
+                      onPreview={(commands) => previewTurn(t, commands)}
+                    />
+                  ) : t.result.proposal_error ? (
                     <p className="notice amber">
                       {readableText(t.result.proposal_error, project)}
                     </p>
-                  )}
-                  {!!t.result.commands?.length &&
-                    !t.result.proposal_error &&
-                    (currentDesign(t) ? (
+                  ) : t.result.commands?.length && currentDesign(t) ? (
+                    <>
+                      {t.result.preview && (
+                        <ProposalSummary
+                          preview={t.result.preview}
+                          project={project}
+                        />
+                      )}
                       <Button
+                        className="primary"
                         disabled={busy}
-                        onClick={() =>
-                          onCommands(
-                            t.result.commands,
-                            t.message.slice(0, 5000),
-                            project.version,
-                          )
-                        }
+                        onClick={() => previewTurn(t, t.result.commands)}
                       >
                         Değişiklikleri önizle · {t.result.commands.length}
                       </Button>
-                    ) : (
-                      <p className="micro">
-                        Bu öneri önceki bir çalışma sürümüne ait.
-                      </p>
-                    ))}
+                    </>
+                  ) : null}
+                  {currentDesign(t) && !!t.result.options?.length && (
+                    <div className="chat-turn-actions">
+                      {t.result.options.map((option) => (
+                        <Button
+                          key={option}
+                          disabled={running || busy}
+                          onClick={() => reviseProposal(t, option)}
+                        >
+                          {readableText(option, project)}
+                        </Button>
+                      ))}
+                      <Button
+                        disabled={running || busy}
+                        onClick={() => reviseProposal(t)}
+                      >
+                        Diğer yanıt
+                      </Button>
+                    </div>
+                  )}
                 </div>
               ) : (
                 <p>
@@ -1479,6 +1674,8 @@ export function AssistantPanel({
                 t.mode === "proposal" &&
                 currentDesign(t) &&
                 ["completed", "failed"].includes(t.status) &&
+                !t.result?.questions?.length &&
+                !t.result?.options?.length &&
                 (!t.result?.commands?.length || t.result?.proposal_error) && (
                   <LinkBuilder
                     allowNew
@@ -1498,12 +1695,16 @@ export function AssistantPanel({
                   {t.mode &&
                     t.mode !== "chat" &&
                     currentDesign(t) &&
+                    !t.result?.options?.length &&
                     ["completed", "failed"].includes(t.status) && (
                       <Button
                         disabled={running || busy}
                         onClick={() => reviseProposal(t)}
                       >
-                        Öneriyi geliştir
+                        {t.result?.answer?.includes("?") &&
+                        !t.result?.commands?.length
+                          ? "Soruyu yanıtla"
+                          : "Öneriyi geliştir"}
                       </Button>
                     )}
                   {(t.error ||

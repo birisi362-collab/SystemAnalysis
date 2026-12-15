@@ -618,6 +618,116 @@ class EngineeringTests(unittest.TestCase):
         self.assertEqual(self.store.get(self.p['id'])['version'],0)
         self.assertNotIn('TEST_SECRET',self.client.get('/api/jobs/'+job['id']+'/diagnostics').text)
 
+    def test_followup_carries_only_referenced_draft_unit_and_asks_for_unknown_target(self):
+        _, first, _ = self.ask(dict(components=[dict(name='Sayaç'), dict(name='Kayıt')]))
+        _, followup, _ = self.ask(dict(answer='Hangi alıcı?', edges=[
+            {'from':'Sayaç', 'to':'Belirsiz', 'protocol':'Ethernet'}]),
+            proposal_turn_id=first['id'], message='Onu bağla')
+        result = followup['result']
+        self.assertNotIn('preview', result)
+        self.assertEqual(result['questions'][0]['field'], 'target')
+        unit, edge = result['commands']
+        self.assertEqual(unit['value']['name'], 'Sayaç')
+        self.assertEqual(edge['value']['source'], unit['value']['id'])
+        self.assertEqual(edge['value']['target'], '')
+        self.assertEqual(self.store.get(self.p['id'])['version'], 0)
+        edge['value']['target'] = 'B'
+        self.apply(self.preview([unit, edge]))
+        self.assertEqual(self.p['state']['architecture']['connections'][-1]['protocol'], 'Ethernet')
+        self.assertEqual(len(self.p['state']['architecture']['components']), 4)
+
+    def test_options_are_inert_and_followup_includes_the_question(self):
+        _, first, _ = self.ask(dict(answer='Kayıt eklensin mi?', options=['Evet', 'Hayır', 'Evet']))
+        self.assertEqual(first['result']['options'], ['Evet', 'Hayır'])
+        self.assertNotIn('preview', first['result'])
+        _, turn, prompt = self.ask(dict(components=[dict(name='Kayıt')]),
+                                    proposal_turn_id=first['id'], message='Evet')
+        self.assertIn('Kayıt eklensin mi?', prompt)
+        self.assertIn('preview', turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['version'], 0)
+
+    def test_repeated_unit_and_link_do_not_duplicate_saved_diagram(self):
+        _, turn, _ = self.ask(dict(components=[dict(name='B')], connections=[
+            dict(source='C',target='B',protocol='Ethernet')]))
+        self.apply(turn['result']['preview'])
+        _, again, _ = self.ask(dict(components=[dict(name='B')], connections=[
+            dict(source='C',target='B',protocol='Ethernet')]))
+        self.assertEqual(again['result']['commands'], [])
+        self.assertNotIn('preview', again['result'])
+        self.assertEqual(len(self.p['state']['architecture']['components']), 3)
+
+    def test_assumption_id_and_partial_update_preserve_links(self):
+        _, turn, _ = self.ask(dict(answer='Bir varsayım öneriyorum.', commands=[
+            dict(action='upsert_assumption', value=dict(text='Kayıt yerelde tutulur.',component_ids=['A']))]))
+        self.apply(turn['result']['preview'])
+        item = self.p['state']['assumption_records'][-1]
+        _, turn, _ = self.ask(dict(answer='Metni güncelleyelim.', commands=[
+            dict(action='upsert_assumption', id=item['id'], value=dict(text='Kayıt arşivlenir.'))]))
+        self.apply(turn['result']['preview'])
+        self.assertEqual(self.p['state']['assumption_records'][-1]['component_ids'], ['A'])
+
+    def test_tid_from_applied_diagram_creates_editable_requirement_then_exports(self):
+        edge = dict(action='upsert_connection', id='', value=dict(
+            id='meter_display', source='C', target='B', label='Ölçüm', protocol='Ethernet'))
+        self.apply(self.preview([edge]))
+        sentence = 'C, ölçümleri Ethernet üzerinden B’ye iletmelidir.'
+        new_item = dict(action='upsert_source', value=dict(text=sentence, locations=['line:99']))
+        for mode in ('proposal', 'tid'):
+            with self.subTest(mode=mode):
+                _, turn, prompt = self.ask(dict(answer='Yeni madde öneriyorum.', commands=[new_item]),
+                                           mode=mode, message='Yeni şemaya göre TİD öner')
+                data = json.loads(prompt.split('PROJECT DATA\n')[1].split('\nMODE:')[0])
+                self.assertTrue(any(c['id'] == 'meter_display' for c in data['changes_since_import']))
+                result = turn['result']
+                self.assertNotIn('proposal_error', result)
+                edit = result['commands'][0]
+                self.assertNotIn('locations', edit['value'])
+                self.assertRegex(edit['value']['requirement_id'], '^TID_[a-f0-9]{8}$')
+                self.assertEqual(self.store.get(self.p['id'])['state'], self.p['state'])
+        self.apply(result['preview'])
+        self.assertEqual(self.p['state']['source_catalog'][-1]['text'], sentence)
+        self.assertEqual(self.p['state']['source_catalog'][-1]['locations'], ['engineer:'+edit['value']['requirement_id']])
+        self.assertIn(sentence, self.client.get(self.url+'/tid?format=txt').text)
+        self.assertNotIn(sentence, self.client.get(self.url+'/tid?format=txt&original=true').text)
+        doc = Document(io.BytesIO(self.client.get(self.url+'/tid').content))
+        self.assertIn(sentence, [para.text for para in doc.paragraphs])
+        self.assertNotIn(edit['value']['requirement_id'], ''.join(para.text for para in doc.paragraphs))
+        self.change('undo')
+        self.assertNotIn(sentence, self.client.get(self.url+'/tid?format=txt').text)
+
+    def test_tid_update_preserves_section_and_rejects_ambiguous_edits(self):
+        old = self.source()
+        old['value'].update(section='İletişim', original_id='G-01')
+        self.apply(self.preview([old]))
+        update = dict(action='upsert_source', id='G-01', value=dict(text='Yeni metin.'))
+        _, turn, _ = self.ask(dict(answer='Metin önerisi', commands=[update]), mode='tid')
+        value = turn['result']['commands'][0]['value']
+        self.assertEqual(value, {**old['value'], 'text':'Yeni metin.'})
+        for fields, expected in [({'requirement_id':'G-02'}, 'uyuşmuyor'), ({'text':''}, 'metni'),
+                                 ({'section':[]}, 'bölüm'), ({'extra':1}, 'extra')]:
+            bad = dict(update, value={**update['value'], **fields})
+            _, turn, _ = self.ask(dict(answer='Öneri', commands=[update, bad]), mode='tid')
+            self.assertIn(expected, turn['result']['proposal_error'])
+            self.assertNotIn('preview', turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['state'], self.p['state'])
+
+    def test_old_failed_tid_is_recovered_without_model_or_state_changes(self):
+        failed = dict(id='legacy', actor='Test', mode='proposal', version=0, status='completed',
+            message='TİD öner', result=dict(answer='Öneri', commands=[
+                dict(action='upsert_source', value=dict(text='Yeni madde.'))],
+                proposal_error='Önerinin alanları eksik veya geçersiz. Düzenlemeyi daha açık tanımlayarak yeniden isteyin.'))
+        self.store.save_conversation(self.p['id'], failed)
+        with patch('app.workbench.LLMClient') as model:
+            def result():
+                return self.client.get(self.url+'/conversation').json()[-1]['result']
+            recovered = result()
+            self.assertNotIn('proposal_error', recovered)
+            self.assertEqual(result(), recovered)
+            self.assertEqual(self.store.conversation(self.p['id'])[-1], failed)
+            self.apply(self.preview(recovered['commands']))
+            self.assertIn('proposal_error', result())
+            model.assert_not_called()
+
     def test_tid_mode_rejects_architecture_commands(self):
         job,_,_=self.ask(dict(answer='Sil.',commands=[dict(action='delete_component',id='A',value={'cascade':True})]),mode='tid')
         self.assertEqual(job['status'],'failed')

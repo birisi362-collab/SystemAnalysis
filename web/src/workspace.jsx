@@ -612,11 +612,12 @@ export default function App() {
     commands,
     reason = "Mühendis düzenlemesi",
     version = project.version,
+    reportError = setError,
   ) => {
     if (lock.current || previewResolver.current) return false;
     lock.current = true;
     setBusy(true);
-    setError("");
+    reportError("");
     setPreviewError("");
     try {
       const result = await api(`/projects/${project.id}/preview`, {
@@ -632,7 +633,7 @@ export default function App() {
         setBusy(false);
       });
     } catch (e) {
-      setError(e.message);
+      reportError(e.message);
       return false;
     } finally {
       lock.current = false;
