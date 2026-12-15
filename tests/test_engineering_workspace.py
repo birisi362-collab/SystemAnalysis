@@ -508,6 +508,69 @@ class EngineeringTests(unittest.TestCase):
         self.apply(turn['result']['preview'])
         self.assertIn('Ethernet',self.p['state']['source_catalog'][0]['text'])
 
+    def test_assistant_can_add_and_connect_a_unit_in_one_preview(self):
+        target = self.p['state']['architecture']['components'][1]['name']
+        commands = [
+            dict(action='upsert_connection', id='', value=dict(
+                id='meter_to_display', source='Yeni Sayaç', target=target, label='Ölçüm')),
+            dict(action='upsert_component', id='', value=dict(id='new_meter', name='Yeni Sayaç')),
+        ]
+        job, turn, _ = self.ask(dict(answer='Sayaç ve ölçüm bağlantısını öneriyorum.', commands=commands))
+        self.assertEqual(job['status'], 'completed')
+        proposal = turn['result']
+        self.assertNotIn('proposal_error', proposal)
+        self.assertEqual([command['action'] for command in proposal['commands']],
+                         ['upsert_component', 'upsert_connection'])
+        self.assertEqual(self.store.get(self.p['id'])['state'], self.p['state'])
+        edge = next(c['after'] for c in proposal['preview']['changes'] if c['kind'] == 'connection')
+        self.assertEqual((edge['source'], edge['target'], edge['protocol']), ('new_meter', 'B', None))
+        self.apply(proposal['preview'])
+        self.assertIn(edge, self.p['state']['architecture']['connections'])
+        self.change('undo')
+        self.assertNotIn(edge, self.p['state']['architecture']['connections'])
+
+    def test_assistant_refines_an_unapplied_proposal_and_connects_an_existing_unit(self):
+        draft = dict(action='upsert_connection', value=dict(id='new_edge', source='C', target='B'))
+        _, previous, _ = self.ask(dict(answer='İlk bağlantı taslağı.', commands=[draft]))
+        revised = dict(action='upsert_connection', value=dict(id='new_edge', source='C', target='A'))
+        _, turn, prompt = self.ask(dict(answer='Hedefi değiştirdim.', commands=[revised]),
+                                   message='Onu A birimine bağla.', proposal_turn_id=previous['id'])
+        data = json.loads(prompt.split('\n', 1)[1].split('\nMODE:', 1)[0])
+        self.assertEqual(data['proposal_to_revise']['commands'][0]['value']['target'], 'B')
+        self.assertEqual(data['proposal_to_revise']['answer'], 'İlk bağlantı taslağı.')
+        preview = turn['result']['preview']
+        self.assertEqual([(c['kind'], c['id']) for c in preview['changes']], [('connection', 'new_edge')])
+        self.apply(preview)
+        self.assertEqual(len(self.p['state']['architecture']['components']), 3)
+        self.assertEqual(self.p['state']['architecture']['connections'][-1]['source'], 'C')
+        self.assertEqual(self.p['state']['architecture']['connections'][-1]['target'], 'A')
+
+    def test_connection_patch_preserves_endpoints_and_evidence(self):
+        original = self.p['state']['architecture']['connections'][0]
+        _, turn, _ = self.ask(dict(answer='Bağlantı etiketini güncelliyorum.', commands=[
+            dict(action='upsert_connection', id=original['id'], value=dict(label='Ölçüm verisi')),
+        ]))
+        change = turn['result']['preview']['changes'][0]
+        self.assertEqual(change['after'], {**original, 'label': 'Ölçüm verisi'})
+
+    def test_assistant_leaves_ambiguous_endpoint_for_the_engineer_to_resolve(self):
+        self.change('upsert_component', value=dict(id='copy_c', name='Bağımsız'))
+        _, turn, _ = self.ask(dict(answer='Bağlantı önerisi.', commands=[
+            dict(action='upsert_connection', value=dict(source='Bağımsız', target='A')),
+        ]))
+        self.assertIn('birden fazla birime', turn['result']['proposal_error'])
+        self.assertNotIn('preview', turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['state'], self.p['state'])
+
+    def test_assistant_does_not_offer_a_noop_preview(self):
+        edge = self.p['state']['architecture']['connections'][0]
+        _, turn, _ = self.ask(dict(answer='Mevcut ilişkiyi koruyorum.', commands=[
+            dict(action='upsert_connection', id=edge['id'], value=dict(label=edge['label'])),
+        ]))
+        self.assertEqual(turn['result']['commands'], [])
+        self.assertNotIn('preview', turn['result'])
+        self.assertIn('Uygulanacak bir değişiklik yok', turn['result']['response_notice'])
+
     def test_assistant_bad_quote_is_rejected_and_no_changes_apply(self):
         job,turn,_=self.ask(dict(answer='Belgede belirtiliyor.',citations=[dict(source_id='G-01',quote='Uydurulmuş alıntı')],commands=[self.source()]))
         self.assertEqual(job['error_code'],'QUOTE_MISMATCH')
@@ -520,6 +583,26 @@ class EngineeringTests(unittest.TestCase):
         self.assertEqual(turn['result']['commands'],[])
         self.assertEqual(turn['result']['answer'],'Tasarımı açıklıyorum.')
         self.assertEqual(self.store.get(self.p['id'])['version'],0)
+
+    def test_compact_diagram_without_explanation_is_previewed_atomically(self):
+        job, turn, _ = self.ask(dict(nodes=[dict(name='Sayaç')],
+                                       edges=[dict(source='Sayaç', target='B', label='Ölçüm')]))
+        self.assertEqual(job['status'], 'completed')
+        result = turn['result']
+        self.assertTrue(result['answer'])
+        node, edge = result['commands']
+        self.assertEqual(node['value']['id'], edge['value']['source'])
+        self.assertEqual(edge['value']['target'], 'B')
+        self.assertEqual(self.store.get(self.p['id'])['state'], self.p['state'])
+        self.apply(result['preview'])
+        self.assertEqual(self.p['state']['architecture']['connections'][-1]['label'], 'Ölçüm')
+
+    def test_compact_invalid_edge_does_not_offer_partial_unit(self):
+        _, turn, _ = self.ask(dict(message='Sayaç önerisi', components=[dict(name='Sayaç')],
+                                   connections=[dict(source='Sayaç', target='Bilinmeyen')]))
+        self.assertIn('proposal_error', turn['result'])
+        self.assertNotIn('preview', turn['result'])
+        self.assertEqual(self.store.get(self.p['id'])['state'], self.p['state'])
 
     def test_assistant_format_failure_is_specific_and_preserves_state(self):
         with patch('app.workbench.LLMClient') as client:
@@ -564,6 +647,59 @@ class EngineeringTests(unittest.TestCase):
             self.assertEqual(job['status'],'completed',job)
             prompt=client.return_value.extract_json.call_args.args[1]
             self.assertIn('Ethernet',prompt);self.assertIn('ENGINEER DECISIONS',prompt)
+
+    def test_assistant_waiting_during_layout_uses_latest_positions_without_another_call(self):
+        def response(*_):
+            self.change('layout', value={'A': dict(x=42, y=16)})
+            self.change('layout', value={'B': dict(x=110, y=55)})
+            return dict(answer='Ölçüm akışı önerisi.', connections=[
+                dict(source='C', target='B', label='Ölçüm')])
+        with patch('app.workbench.LLMClient') as client:
+            client.return_value.extract_json.side_effect = response
+            request = self.client.post(self.url+'/assistant', headers=self.headers,
+                json=dict(version=0, message='Ölçüm akışını öner', mode='proposal', profile='internal_example',
+                          model='fixture', base_url='http://localhost:8000/v1'))
+            job = self.wait_job(request.json()['id'])
+            client.return_value.extract_json.assert_called_once()
+        self.assertEqual(job['status'], 'completed', job)
+        turn = self.store.conversation(self.p['id'])[-1]
+        result = turn['result']
+        self.assertNotIn('proposal_error', result)
+        self.assertEqual(result['preview']['version'], 2)
+        self.assertEqual(len(self.p['state']['architecture']['connections']), 1)
+        positions = self.p['state']['positions']
+        self.apply(result['preview'])
+        self.assertEqual(self.p['state']['positions'], positions)
+        self.assertEqual(len(self.p['state']['architecture']['connections']), 2)
+
+    def test_legacy_proposal_reopens_only_across_layout_saves(self):
+        old = dict(id='previous', mode='proposal', version=0, status='completed',
+                   message='Metni düzenle', result=dict(answer='Metin önerisi', commands=[self.source()],
+                   proposal_error='Öneri uygulanabilir değil: Çalışma değişti. Güncel sürümü açıp yeniden önizleyin.'))
+        self.store.save_conversation(self.p['id'], old)
+        self.change('layout', value={'A': dict(x=10,y=15)})
+        def last_result():
+            return self.client.get(self.url+'/conversation').json()[-1]['result']
+        self.assertNotIn('proposal_error', last_result())
+        self.assertEqual(self.store.conversation(self.p['id'])[-1], old)
+        self.apply(self.preview(last_result()['commands']))
+        self.change('layout', value={'B': dict(x=12,y=25)})
+        self.assertEqual(self.p['design_version'], 2)
+        self.assertIn('proposal_error', last_result())
+        self.assertEqual(self.client.post(self.url+'/assistant', headers=self.headers,
+            json=dict(version=0, message='Devam et', mode='proposal', profile='internal_example')).status_code, 409)
+
+    def test_layout_keeps_draft_context_but_cannot_apply_outdated_preview(self):
+        _, prior, _ = self.ask(dict(answer='Metin taslağı', commands=[self.source()]))
+        self.change('layout', value={'A': dict(x=30, y=40)})
+        with self.assertRaises(ConflictError):
+            self.apply(prior['result']['preview'])
+        job, _, prompt = self.ask(dict(answer='İkinci taslak', commands=[self.source()]),
+                                  proposal_turn_id=prior['id'])
+        self.assertEqual(job['status'], 'completed')
+        self.assertIn('proposal_to_revise', prompt)
+        self.change('undo')
+        self.assertEqual(self.p['design_version'], self.p['version'])
 
     def test_async_reply_cannot_overwrite_new_tid_revision(self):
         started=threading.Event();release=threading.Event()

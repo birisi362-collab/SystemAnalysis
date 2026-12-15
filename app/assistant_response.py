@@ -10,6 +10,7 @@ class AssistantFormatError(ValueError):
 
 
 JSON_START = re.compile(r'\{|\[(?=\s*(?:[\[{"\]]|true\b|false\b|null\b|-?\d))')
+ANSWER_FIELD = re.compile(r'\{\s*"answer"\s*:\s*')
 
 
 def visible_text(content):
@@ -40,7 +41,7 @@ def chat_answer(content):
     if candidate.startswith('{'):
         # Some providers still wrap prose in JSON. Recover only a complete
         # answer string; a partial or malformed change list has no effect.
-        field = re.match(r'\{\s*"answer"\s*:\s*', candidate)
+        field = ANSWER_FIELD.match(candidate)
         if field:
             try:
                 value, _ = json.JSONDecoder().raw_decode(candidate, field.end())
@@ -58,6 +59,35 @@ def chat_answer(content):
         if field or re.match(r'\{\s*"(?:commands|citations|findings)"\s*:', candidate):
             raise AssistantFormatError('No readable chat answer in the provider envelope.', 'EMPTY_CONTENT')
     return text
+
+
+def recover_proposal_answer(content):
+    """Read a complete opening answer from one broken proposal envelope."""
+    text = visible_text(content)
+    fenced = re.fullmatch(r'```(?:json)?[ \t]*\r?\n(.*?)```', text, re.S | re.I)
+    if fenced:
+        text = fenced[1].strip()
+    field = ANSWER_FIELD.match(text)
+    if not field:
+        return None
+    decoder = json.JSONDecoder()
+    try:
+        decoder.raw_decode(text)
+    except ValueError:
+        # The leading object itself is broken. A valid object followed by a
+        # second candidate remains ambiguous and cannot use this fallback.
+        try:
+            answer, end = decoder.raw_decode(text, field.end())
+        except ValueError:
+            return None
+    else:
+        return None
+    if not isinstance(answer, str) or not answer.strip():
+        return None
+    tail = text[end:].lstrip()
+    if tail and not re.match(r',\s*"(?:citations|commands)"\s*:', tail):
+        return None
+    return visible_text(answer)
 
 
 def parse_assistant_content(content):

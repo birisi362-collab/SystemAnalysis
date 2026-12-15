@@ -1,3 +1,11 @@
+.proposal-diagram {
+  height: clamp(290px, 46vh, 520px);
+  margin: 10px 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  overflow: hidden;
+}
+
 .engineering-preview .change-card,
 .change-card {
   border: 1px solid var(--border, #dbe4e8);
@@ -848,3 +856,15 @@
 .chat-details-toggle:focus-visible {
   text-decoration: underline;
 }
+
+.link-builder {
+  margin: 10px 0;
+  padding: 10px 12px;
+  background: #f0f7f8;
+  border: 1px solid #bfd9da;
+  border-radius: 8px;
+  color: #184851;
+}
+.link-builder summary { cursor: pointer; font-weight: 600; }
+.link-builder label { display: grid; gap: 4px; margin: 10px 0; font-size: 13px; }
+.link-builder :is(input, select) { width: 100%; min-width: 0; box-sizing: border-box; }

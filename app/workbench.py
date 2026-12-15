@@ -33,7 +33,8 @@ from .review_store import ReviewStore, ConflictError, ReviewIntakeError, now
 from .settings import ROOT, load_settings
 from .review_runner import run_review, review_incomplete, review_summary
 from .engineering_workspace import current_document, workspace_fingerprint, engineering_context
-from .workspace_assistant import assistant_prompt, run_assistant, assistant_failure, proposal_mode
+from .workspace_assistant import (assistant_prompt, run_assistant, assistant_failure,
+                                  prepare_proposal_commands, proposal_mode)
 from .tid_export import export_tid
 from .transport_diagnostics import summarize_calls
 
@@ -104,6 +105,7 @@ class AssistantBody(AnalysisBody):
     actor: str = Field(default='Mühendis', min_length=1, max_length=120)
     selection: dict = Field(default_factory=dict)
     pending_commands: list[dict] = Field(default_factory=list, max_length=10)
+    proposal_turn_id: str | None = Field(default=None, max_length=64)
 
 
 def review_failure(exc):
@@ -252,7 +254,7 @@ def create_app(data_dir=None, dist_dir=None):
                 runs.append(dict(path=str(path.parent), name=data['architecture']['system_name'], run=path.parent.name, model=data.get('run_metadata', {}).get('settings', {}).get('model', 'Bilinmiyor')))
             except (OSError, ValueError, KeyError):
                 continue
-        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='1.0.2', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
+        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='1.0.6', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
 
     @api.get('/api/projects')
     def projects():
@@ -287,13 +289,23 @@ def create_app(data_dir=None, dist_dir=None):
 
     @api.get('/api/projects/{pid}/conversation')
     def conversation(pid: str):
-        store.get(pid)
-        return store.conversation(pid)
+        project = store.get(pid)
+        turns = store.conversation(pid)
+        # A 1.0.5 proposal blocked solely by a layout save can be revalidated
+        # through the regular preview endpoint. Keep the stored transcript intact.
+        for turn in turns:
+            result = turn.get('result') or {}
+            if (not turn.get('imported') and result.get('commands')
+                    and result.get('proposal_error') == 'Öneri uygulanabilir değil: Çalışma değişti. Güncel sürümü açıp yeniden önizleyin.'
+                    and project['design_version'] <= turn.get('version', -1) < project['version']):
+                result.pop('proposal_error')
+                result['response_notice'] = 'Yalnızca yerleşim değişti. Öneriyi güncel şemada yeniden önizleyebilirsiniz.'
+        return turns
 
     @api.post('/api/projects/{pid}/assistant')
     def assistant(pid: str, body: AssistantBody):
         project = store.get(pid)
-        if project['version'] != body.version:
+        if not project['design_version'] <= body.version <= project['version']:
             raise ConflictError('Çalışma değişti. Güncel sürümü açıp sorunuzu yeniden gönderin.')
         if body.mode not in ('chat', 'proposal', 'tid', 'assumption'):
             raise ValueError('Geçersiz sohbet modu.')
@@ -307,7 +319,18 @@ def create_app(data_dir=None, dist_dir=None):
         if body.pending_commands:
             state = store.apply_commands(project['state'], project['original'], body.pending_commands, body.actor, body.message)
             effective = {**project, 'state': state}
-        prompt = assistant_prompt(effective, body.message, body.mode, store.conversation(pid), body.selection, body.pending_commands)
+        history = store.conversation(pid)
+        previous_proposal = None
+        if proposal_mode(body.mode):
+            previous_proposal = next((turn for turn in reversed(history)
+                                      if turn.get('mode') == body.mode and project['design_version'] <= turn.get('version', -1) <= project['version']
+                                      and not turn.get('imported')
+                                      and turn.get('status') in ('completed', 'failed')
+                                      and (body.proposal_turn_id is None or turn['id'] == body.proposal_turn_id)), None)
+        if body.proposal_turn_id and previous_proposal is None:
+            raise ValueError('Bu öneri güncel proje sürümüne ait değil. Güncel şemadan yeni öneri isteyin.')
+        prompt = assistant_prompt(effective, body.message, body.mode, history, body.selection,
+                                  body.pending_commands, previous_proposal)
         cfg = load_settings(ROOT/f'profiles/{body.profile}.json')
         cfg.update(timeout=body.timeout, max_tokens=body.max_tokens)
         if body.stream_chat is not None:
@@ -344,9 +367,20 @@ def create_app(data_dir=None, dist_dir=None):
                         pending_ids = {c['value']['id'] for c in body.pending_commands}
                         if any(c.get('action')=='upsert_assumption' and isinstance(c.get('value'), dict) and c['value'].get('id') in pending_ids for c in result['commands'][len(body.pending_commands):]):
                             raise ValueError('Model bekleyen mühendis kararını yeniden yazamaz. Kararınızı koruyarak yeni öneri isteyin.')
-                        result['preview'] = store.preview(pid, body.version, commands, body.actor, body.message)
+                        commands = prepare_proposal_commands(commands, project['state']['architecture'])
+                        result['commands'] = commands
+                        preview = store.preview(pid, body.version, commands, body.actor, body.message, assistant=True)
+                        if preview['changes']:
+                            result['preview'] = preview
+                        else:
+                            result['commands'] = []
+                            result['response_notice'] = 'Önerilen alanlar güncel çalışmayla aynı. Uygulanacak bir değişiklik yok.'
+                    except ConflictError as exc:
+                        result['proposal_error'] = str(exc)
                     except (ValueError, KeyError) as exc:
                         result['proposal_error'] = 'Önerinin alanları eksik veya geçersiz. Düzenlemeyi daha açık tanımlayarak yeniden isteyin.' if isinstance(exc, ValidationError) else 'Öneri uygulanabilir değil: '+str(exc)
+                elif proposal_mode(body.mode) and not result.get('response_notice'):
+                    result['response_notice'] = 'Bu yanıtta önizlenebilir bir değişiklik yok. Öneriyi geliştir ile devam edebilirsiniz.'
                 turn.update(status='completed', result=result)
                 job.update(status='completed', message='Asistan yanıtı hazır.')
             except Exception as exc:

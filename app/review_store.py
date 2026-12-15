@@ -238,6 +238,8 @@ class ReviewStore:
 
     def get(self, pid):
         with self.db() as db:
+            # Read the version, revision and event history from the same snapshot.
+            db.execute('BEGIN')
             row = db.execute('SELECT * FROM projects WHERE id=?', (pid,)).fetchone()
             if row is None:
                 raise KeyError('İnceleme bulunamadı.')
@@ -257,7 +259,14 @@ class ReviewStore:
                 present = proposal_context(state['architecture'], f)
                 changed = [dict(id=oid, before=previous.get(oid), after=present.get(oid)) for oid in sorted(set(previous) | set(present)) if previous.get(oid) != present.get(oid)]
                 proposals[f['id']] = dict(fingerprint=current, stale=current != base or bool(state['stale_links'].get('finding:'+f['id'])), changed_objects=changed)
-        return dict(id=pid, name=row['name'], origin_path=row['origin_path'], origin_hash=row['origin_hash'], version=row['version'], current_revision=row['current'], created=row['created'], updated=row['updated'], original=original, state=state, issues=issues, topics=topics, proposals=proposals, source_labels=source_labels(final.source_catalog), history=events, can_undo=revision['parent'] is not None, can_redo=bool(json.loads(row['redo'])), changes=changes_between(original, state))
+        # Each mutation adds one event and increments version once. Stop at
+        # import (including restored histories), undo, redo or any content edit.
+        design_version = row['version']
+        for event in events:
+            if not design_version or event['action'] != 'layout':
+                break
+            design_version -= 1
+        return dict(id=pid, design_version=design_version, name=row['name'], origin_path=row['origin_path'], origin_hash=row['origin_hash'], version=row['version'], current_revision=row['current'], created=row['created'], updated=row['updated'], original=original, state=state, issues=issues, topics=topics, proposals=proposals, source_labels=source_labels(final.source_catalog), history=events, can_undo=revision['parent'] is not None, can_redo=bool(json.loads(row['redo'])), changes=changes_between(original, state))
 
     def mutate(self, pid, command):
         actor = command.get('actor', '').strip()
@@ -572,6 +581,7 @@ class ReviewStore:
                 if not isinstance(point, dict) or set(point) != {'x', 'y'} or any(not isinstance(n, (float, int)) or not math.isfinite(n) or abs(n) > 100000 for n in point.values()):
                     raise ValueError('Geçersiz şema konumu.')
             state['positions'].update(value)
+            return state  # Moving boxes must never update engineering decisions.
         else:
             raise ValueError('Desteklenmeyen işlem.')
         for decision_key in affected:
@@ -625,9 +635,14 @@ class ReviewStore:
             record['impact_review'] = dict(action=choice, actor=actor, at=now(), reason=reason)
         return upgrade_state(state, original)
 
-    def preview(self, pid, version, commands, actor, reason, assumption_reviews=None):
+    def preview(self, pid, version, commands, actor, reason, assumption_reviews=None, *, assistant=False):
         project = self.get(pid)
+        if assistant and project['design_version'] <= version <= project['version']:
+            # Validate against the latest layout. Applying still requires an exact version.
+            version = project['version']
         if project['version'] != version:
+            if assistant:
+                raise ConflictError(f"Öneri sürüm {version} için hazırlandı. Sürüm {project['design_version']} ile çalışma içeriği değişti. Geçmiş bölümünü kontrol edin.")
             raise ConflictError('Çalışma değişti. Güncel sürümü açıp yeniden önizleyin.')
         if not actor.strip() or not reason.strip():
             raise ValueError('Mühendis ve değişiklik açıklaması gerekli.')

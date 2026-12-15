@@ -1,5 +1,7 @@
 import React, { useEffect, useState, useRef } from "react";
-import { Button, Field, api, uid } from "./workspace-ui.jsx";
+import { ReactFlowProvider } from "@xyflow/react";
+import { Button, Field, api, applyPreview, uid } from "./workspace-ui.jsx";
+import { WorkspaceDiagram } from "./workspace-diagram.jsx";
 import { ObjectFields } from "./workspace-panels.jsx";
 import {
   componentName,
@@ -58,10 +60,12 @@ const fields = {
   original_id: "Doküman numarası",
   impact_review: "Yeniden inceleme seçimi",
 };
-function display(value, field, project) {
+function display(value, field, project, components) {
   if (value == null) return "—";
   if (field === "source" || field === "target")
-    return objectName(project, value);
+    return components?.some((unit) => unit.id === value)
+      ? componentName(components.find((unit) => unit.id === value))
+      : objectName(project, value);
   if (field === "evidence")
     return (
       value
@@ -92,6 +96,97 @@ function display(value, field, project) {
   );
 }
 
+function LinkBuilder({ units, busy, onBuild, allowNew = false }) {
+  const [source, setSource] = useState("");
+  const [target, setTarget] = useState("");
+  const [label, setLabel] = useState("");
+  const [name, setName] = useState("");
+  const [newId] = useState(() => uid("unit"));
+  const adding = allowNew && !!name.trim();
+  const options = adding ? [...units, { id: newId, name: name.trim() }] : units;
+  const valid =
+    source !== target &&
+    [source, target].every((id) => id && options.some((u) => u.id === id)) &&
+    (!adding || [source, target].includes(newId));
+  function build() {
+    if (!valid || busy) return;
+    const edits = [];
+    if (adding)
+      edits.push({
+        action: "upsert_component",
+        id: "",
+        value: { id: newId, name: name.trim(), evidence: [] },
+      });
+    edits.push({
+      action: "upsert_connection",
+      id: "",
+      value: {
+        id: uid("flow"),
+        source,
+        target,
+        label: label.trim() || null,
+        direction: "unidirectional",
+        type: "unknown",
+        evidence: [],
+      },
+    });
+    onBuild(edits);
+  }
+  const endpoint = (title, id, setId) => (
+    <label>
+      {title}
+      <select
+        value={id === newId && !adding ? "" : id}
+        onChange={(e) => setId(e.target.value)}
+      >
+        <option value="">Birim seçin</option>
+        {options.map((u, i) => (
+          <option key={u.id} value={u.id}>
+            {componentName(u)}
+            {u.id === newId
+              ? " (yeni)"
+              : options.some((o) => o.id !== u.id && o.name === u.name)
+                ? " (" + (i + 1) + ")"
+                : ""}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+  return (
+    <details className="link-builder">
+      <summary>
+        {allowNew
+          ? "Modeli beklemeden bağlantı tasarla"
+          : "Taslağa bağlantı ekle"}
+      </summary>
+      <p className="micro">
+        Gönderenden alıcıya tek yönlü bağlantı oluşturun. Önizleme onayınıza
+        kadar şema değişmez.
+      </p>
+      {allowNew && (
+        <label>
+          Yeni birim adı (isteğe bağlı)
+          <input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="Mevcut birimler için boş bırakın"
+          />
+        </label>
+      )}
+      {endpoint("Gönderen", source, setSource)}
+      {endpoint("Alıcı", target, setTarget)}
+      <label>
+        Bağlantı etiketi (isteğe bağlı)
+        <input value={label} onChange={(e) => setLabel(e.target.value)} />
+      </label>
+      <Button disabled={!valid || busy} onClick={build}>
+        Bağlantıyla önizle
+      </Button>
+    </details>
+  );
+}
+
 export function ChangePreview({
   preview,
   project,
@@ -105,6 +200,27 @@ export function ChangePreview({
   const [editing, setEditing] = useState(false);
   const [reviews, setReviews] = useState(preview.assumption_reviews || {});
   const [showAll, setShowAll] = useState(false);
+  const [showDiagram, setShowDiagram] = useState(false);
+  const architectureChanges = preview.changes
+    .filter(({ kind }) => kind === "component" || kind === "connection")
+    .map(({ kind, id, before, after }) => ({
+      kind,
+      id,
+      action: !after ? "remove" : before ? "update" : "add",
+      value: after,
+    }));
+  const diagram = architectureChanges.length
+    ? applyPreview(project.state.architecture, architectureChanges)
+    : null;
+  const connected = new Set(
+    diagram?.connections
+      .filter((edge) => edge._preview !== "remove")
+      .flatMap((edge) => [edge.source, edge.target]),
+  );
+  const isolatedAdditions =
+    diagram?.components.filter(
+      (unit) => unit._preview === "add" && !connected.has(unit.id),
+    ) || [];
   const candidates = preview.assumption_review_candidates || [];
   const previewComponents = [
     ...preview.changes
@@ -136,6 +252,42 @@ export function ChangePreview({
           {readableText(error, project) ||
             "Proje bu önizlemeden sonra değişti. Kapatıp güncel kayıt üzerinden yeniden hazırlayın."}
         </p>
+      )}
+      {diagram && (
+        <section aria-label="Önerilen şema">
+          {!!isolatedAdditions.length && (
+            <p className="notice amber">
+              Şu birimler bağlantısız eklenecek:{" "}
+              {isolatedAdditions.map(componentName).join(", ")}
+            </p>
+          )}
+          <LinkBuilder
+            units={diagram.components.filter((u) => u._preview !== "remove")}
+            busy={busy || stale || dirty}
+            onBuild={(edits) => onRepreview([...commands, ...edits], reviews)}
+          />
+          <Button
+            onClick={() => setShowDiagram(!showDiagram)}
+            aria-expanded={showDiagram}
+          >
+            {showDiagram ? "Şema önizlemesini kapat" : "Şemada önizle"}
+          </Button>
+          {showDiagram && (
+            <div className="proposal-diagram">
+              <ReactFlowProvider>
+                <WorkspaceDiagram
+                  project={{
+                    ...project,
+                    state: { ...project.state, positions: {} },
+                  }}
+                  architecture={diagram}
+                  preview
+                  readOnly
+                />
+              </ReactFlowProvider>
+            </div>
+          )}
+        </section>
       )}
       <div className="impact-box">
         <strong>Değişikliğin etkisi</strong>
@@ -275,11 +427,15 @@ export function ChangePreview({
                 <b>{label}</b>
                 <div>
                   <small>Önce</small>
-                  <p>{display(c.before?.[key], key, project)}</p>
+                  <p>
+                    {display(c.before?.[key], key, project, previewComponents)}
+                  </p>
                 </div>
                 <div>
                   <small>Sonra</small>
-                  <p>{display(c.after?.[key], key, project)}</p>
+                  <p>
+                    {display(c.after?.[key], key, project, previewComponents)}
+                  </p>
                 </div>
               </div>
             ))}
@@ -1081,6 +1237,7 @@ export function AssistantPanel({
 }) {
   const [message, setMessage] = useState(""),
     [mode, setMode] = useState("chat"),
+    [proposalTurnId, setProposalTurnId] = useState(null),
     [turns, setTurns] = useState([]),
     [error, setError] = useState(""),
     [working, setWorking] = useState(false),
@@ -1105,6 +1262,7 @@ export function AssistantPanel({
   useEffect(() => {
     if (request?.message) {
       setMode(request.mode || "chat");
+      setProposalTurnId(null);
       setMessage(request.message);
       onRequestHandled();
     }
@@ -1120,8 +1278,7 @@ export function AssistantPanel({
     e.preventDefault();
     const text = message.trim();
     if (!text || running || busy) return;
-    const requestMode =
-      mode !== "chat" ? mode : e.nativeEvent.submitter?.value || "chat";
+    const requestMode = e.nativeEvent.submitter?.value || mode;
     setWorking(true);
     setError("");
     try {
@@ -1132,10 +1289,14 @@ export function AssistantPanel({
         mode: requestMode,
         actor: actor.trim() || "Mühendis",
         selection: context || {},
+        ...(proposalTurnId && requestMode === mode && requestMode !== "chat"
+          ? { proposal_turn_id: proposalTurnId }
+          : {}),
       });
       onJob(result);
       setMessage("");
       setMode("chat");
+      setProposalTurnId(null);
     } catch (e) {
       setError(e.message);
     } finally {
@@ -1145,9 +1306,21 @@ export function AssistantPanel({
   const reopenRequest = (turn) => {
     setMessage(turn.message);
     setMode(turn.mode || "chat");
+    setProposalTurnId(null);
     onContextChange(turn.selection || null);
     composer.current?.focus();
   };
+  const reviseProposal = (turn) => {
+    setMessage("");
+    setMode(turn.mode);
+    setProposalTurnId(turn.id);
+    onContextChange(turn.selection || null);
+    composer.current?.focus();
+  };
+  const currentDesign = (turn) =>
+    !turn.imported &&
+    turn.version >= (project.design_version ?? project.version) &&
+    turn.version <= project.version;
   const contextLabel =
     context?.quote ||
     (context?.assumption_id
@@ -1237,7 +1410,14 @@ export function AssistantPanel({
               </div>
               {t.result ? (
                 <div className="chat-answer">
-                  <small>Proje asistanı</small>
+                  <small>
+                    Proje asistanı
+                    {t.result.commands?.length && currentDesign(t)
+                      ? t.result.proposal_error
+                        ? " · Uygulanmadı"
+                        : " · Taslak, henüz uygulanmadı"
+                      : ""}
+                  </small>
                   <p className="preserve-text">
                     {readableText(t.result.answer, project)}
                   </p>
@@ -1263,32 +1443,26 @@ export function AssistantPanel({
                       {readableText(t.result.proposal_error, project)}
                     </p>
                   )}
-                  {!!t.result.commands?.length && (
-                    <>
+                  {!!t.result.commands?.length &&
+                    !t.result.proposal_error &&
+                    (currentDesign(t) ? (
                       <Button
-                        disabled={
-                          busy ||
-                          t.imported ||
-                          t.version !== project.version ||
-                          !!t.result.proposal_error
-                        }
+                        disabled={busy}
                         onClick={() =>
                           onCommands(
                             t.result.commands,
                             t.message.slice(0, 5000),
-                            t.version,
+                            project.version,
                           )
                         }
                       >
                         Değişiklikleri önizle · {t.result.commands.length}
                       </Button>
-                      {(t.imported || t.version !== project.version) && (
-                        <p className="micro">
-                          Proje değişti. Güncel durum için yeni öneri isteyin.
-                        </p>
-                      )}
-                    </>
-                  )}
+                    ) : (
+                      <p className="micro">
+                        Bu öneri önceki bir çalışma sürümüne ait.
+                      </p>
+                    ))}
                 </div>
               ) : (
                 <p>
@@ -1301,8 +1475,37 @@ export function AssistantPanel({
                   )}
                 </p>
               )}
+              {!t.imported &&
+                t.mode === "proposal" &&
+                currentDesign(t) &&
+                ["completed", "failed"].includes(t.status) &&
+                (!t.result?.commands?.length || t.result?.proposal_error) && (
+                  <LinkBuilder
+                    allowNew
+                    units={project.state.architecture.components}
+                    busy={running || busy}
+                    onBuild={(edits) =>
+                      onCommands(
+                        edits,
+                        "Mühendisin hazırladığı bağlantı",
+                        project.version,
+                      )
+                    }
+                  />
+                )}
               {!t.imported && (
                 <div className="chat-turn-actions">
+                  {t.mode &&
+                    t.mode !== "chat" &&
+                    currentDesign(t) &&
+                    ["completed", "failed"].includes(t.status) && (
+                      <Button
+                        disabled={running || busy}
+                        onClick={() => reviseProposal(t)}
+                      >
+                        Öneriyi geliştir
+                      </Button>
+                    )}
                   {(t.error ||
                     t.result?.proposal_error ||
                     (!running && ["queued", "running"].includes(t.status))) && (
@@ -1343,14 +1546,19 @@ export function AssistantPanel({
           {mode !== "chat" && (
             <div className="context-chip">
               <span>
-                {mode === "tid"
-                  ? "Çalışma TİD’i için öneri"
-                  : "Değişiklik önerisi"}
+                {proposalTurnId
+                  ? "Önceki öneri düzenleniyor"
+                  : mode === "tid"
+                    ? "Çalışma TİD’i için öneri"
+                    : "Değişiklik önerisi"}
               </span>
               <button
                 type="button"
                 aria-label="Öneri modundan çık"
-                onClick={() => setMode("chat")}
+                onClick={() => {
+                  setMode("chat");
+                  setProposalTurnId(null);
+                }}
               >
                 <X size={14} />
               </button>
@@ -1430,19 +1638,27 @@ export function AssistantPanel({
                 <Button
                   icon={Send}
                   type="submit"
-                  value="chat"
+                  value={mode}
                   className="primary"
                   disabled={running || busy || !message.trim()}
                 >
                   {mode === "chat" ? "Gönder" : "Öneri iste"}
                 </Button>
-                {mode === "chat" && (
+                {mode === "chat" ? (
                   <Button
                     type="submit"
                     value="proposal"
                     disabled={running || busy || !message.trim()}
                   >
                     Değişiklik öner
+                  </Button>
+                ) : (
+                  <Button
+                    type="submit"
+                    value="chat"
+                    disabled={running || busy || !message.trim()}
+                  >
+                    Sohbet olarak gönder
                   </Button>
                 )}
               </>

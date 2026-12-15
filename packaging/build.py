@@ -10,7 +10,7 @@ import zipfile
 
 here = Path(__file__).resolve().parent
 repo = here.parent
-name = 'MimariAtolyesi-1.0.2-Windows-x64'
+name = 'MimariAtolyesi-1.0.6-Windows-x64'
 with tempfile.TemporaryDirectory() as temp:
     base = Path(temp)
     folder = base / name
@@ -35,7 +35,7 @@ with tempfile.TemporaryDirectory() as temp:
             dest = runtime/path.relative_to(repo)
             dest.parent.mkdir(parents=True,exist_ok=True)
             shutil.copyfile(path,dest)
-    shutil.copy(here/'Kullanim-Kilavuzu-1.0.2.html',folder)
+    shutil.copy(here/'Kullanim-Kilavuzu-1.0.6.html',folder)
     subprocess.run(['go','build','-trimpath','-ldflags=-s -w','-o',folder/'MimariAtolyesi.exe',here/'launcher.go'],
                    env=dict(os.environ,GOOS='windows',GOARCH='amd64',CGO_ENABLED='0'),check=True)
     goroot = subprocess.check_output(['go','env','GOROOT'],text=True).strip()

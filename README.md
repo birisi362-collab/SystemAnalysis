@@ -1,4 +1,4 @@
-# Mimari Atölyesi 1.0.2
+# Mimari Atölyesi 1.0.6
 
 Mimari Atölyesi, Teknik İster Dokümanı’ndan (TİD) düzenlenebilir bir sistem mimarisi taslağı oluşturur. Sistem mühendisleri, entegrasyon ve test ekipleri şemayı, ilgili isterleri ve inceleme bulgularını aynı çalışma alanında değerlendirebilir.
 
@@ -9,7 +9,7 @@ Mimari Atölyesi, Teknik İster Dokümanı’ndan (TİD) düzenlenebilir bir sis
 
 ## Windows kurulumu
 
-**Taşınabilir 1.0.2 paketi.** Windows x64 için ZIP arşivinin tamamını yazılabilir bir klasöre çıkarıp `MimariAtolyesi.exe` dosyasını açın. `runtime` klasörünü EXE ile birlikte tutun. [Kullanım kılavuzu](packaging/Kullanim-Kilavuzu-1.0.2.html) arşivde de bulunur. Veri ve çıktı klasörleri bu sürümde `runtime` altındadır. İsteğe bağlı SVG üretimi için Graphviz ayrıca gerekir.
+**Taşınabilir 1.0.6 paketi.** Windows x64 için ZIP arşivinin tamamını yazılabilir bir klasöre çıkarıp `MimariAtolyesi.exe` dosyasını açın. `runtime` klasörünü EXE ile birlikte tutun. [Kullanım kılavuzu](packaging/Kullanim-Kilavuzu-1.0.6.html) arşivde de bulunur. Veri ve çıktı klasörleri bu sürümde `runtime` altındadır. İsteğe bağlı SVG üretimi için Graphviz ayrıca gerekir.
 
 **Paket üretimi.** Temiz kaynak kopyasında Python 3.12, uv ve Go kurulu geliştirme ortamından `python packaging/build.py` çalıştırın. Dağıtımdan önce Windows üzerinde çevrimdışı örneği ve onaylı model bağlantısını sınayın.
 
@@ -47,7 +47,7 @@ Canlı analiz ve sohbet, kaynak metni ve ilgili proje içeriğini seçtiğiniz m
 2. **Şemayı ve dayanakları inceleyin.** **Şema** sekmesinde bileşenleri ve bağlantıları seçin. İlgili kaynak alıntılarını ve öğe ayrıntılarını inceleyin. Yeni öğe ekleyebilir, bağlantı yönlerini düzenleyebilir ve yerleşimi değiştirebilirsiniz.
 3. **TİD çalışma sürümünü düzenleyin.** **TİD** sekmesinde maddeleri arayın veya bölümlere göre gezin. Maddeleri düzenleyin ya da **Şemaya göre güncelleme öner** ile asistandan bir taslak isteyin. Orijinal belge korunur. Çalışma sürümünü Word veya TXT olarak dışa aktarabilirsiniz.
 4. **Varsayımları ve bulguları değerlendirin.** **Varsayımlar** sekmesinde varsayımları gerekçenizle kabul veya reddedin. **Öneriler ve notlar** bölümünde bulguları inceleyip kendi notlarınızı ekleyin. Bağlı teknik dayanak değişirse ilgili karar yeniden incelemeye açılabilir ve önceki gerekçe geçmişte kalır.
-5. **Asistanla çalışın ve değişiklikleri önizleyin.** Bir TİD maddesi veya şema öğesi seçip sohbeti açtığınızda seçiminiz asistan için bağlam olur. **Gönder** ile soru sorun, **Değişiklik öner** ile düzenleme paketi isteyin. Önizlemede önceki ve önerilen hâli karşılaştırın, etkilenen varsayımları inceleyin ve **Değişiklikleri uygula** ile onaylayın.
+5. **Asistanla çalışın ve değişiklikleri önizleyin.** Bir TİD maddesi veya şema öğesi seçip sohbeti açtığınızda seçiminiz asistan için bağlam olur. **Gönder** ile soru sorun, **Değişiklik öner** ile düzenleme paketi isteyin. Önizlemede önceki ve önerilen hâli karşılaştırın, şema değişikliklerini **Şemada önizle** ile görün, etkilenen varsayımları inceleyin ve **Değişiklikleri uygula** ile onaylayın. Her öneri için modele tek istek gönderilir. Yalnızca kutuların konumu değiştiğinde aynı öneriyi güncel yerleşimde önizleyebilirsiniz. Bağlantısız birim için önizlemede “Taslağa bağlantı ekle” seçeneğini kullanın. Önizleme oluşmazsa “Modeli beklemeden bağlantı tasarla” ile mevcut veya yeni bir birimi bağlayabilirsiniz. Göndereni ve alıcıyı seçin, ardından “Bağlantıyla önizle” ile sonucu kontrol edin.
 6. **Güncel tasarımı yeniden inceletin.** **Yeni değerlendirme** güncel şemayı, çalışma TİD’ini ve mühendis kararlarını kullanarak yeni bulgular üretir. Bulgular öneri listesine eklenir. Önceki düzenlemelere ve karar gerekçelerine **Geçmiş** üzerinden ulaşabilir, değişiklikleri geri alabilir veya yineleyebilirsiniz.
 
 Model çıktısı bir mühendislik taslağıdır. Kaynak alıntısı ve bağlantı ucu kontrolleri kayıtların tutarlılığını denetler. Teknik doğruluğu mühendis değerlendirir.

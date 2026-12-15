@@ -564,6 +564,19 @@ export default function App() {
           load(await api("/projects/" + j.project_id));
           await refresh();
         }
+        if (
+          j.status === "completed" &&
+          j.mode === "assistant" &&
+          j.project_id
+        ) {
+          // A layout may have been saved in another tab while the assistant was running.
+          const latest = await api("/projects/" + j.project_id);
+          setProject((current) =>
+            current?.id === latest.id && current.version < latest.version
+              ? latest
+              : current,
+          );
+        }
         setJob(j);
         setConnectionError("");
         if (!["queued", "running"].includes(j.status)) setStopping(false);

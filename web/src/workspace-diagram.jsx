@@ -166,6 +166,7 @@ export function WorkspaceDiagram({
   commit,
   busy,
   preview,
+  readOnly = false,
   markers,
   onMarkers,
 }) {
@@ -263,7 +264,7 @@ export function WorkspaceDiagram({
           lane: { ...lanes.get(e.id), separatedPorts: true },
           bidirectional: e.direction === "bidirectional",
           description,
-          onSelect: (id) => onSelect({ kind: "connection", id }),
+          onSelect: (id) => onSelect?.({ kind: "connection", id }),
         },
         label:
           (e._preview
@@ -293,40 +294,48 @@ export function WorkspaceDiagram({
   return (
     <section className="canvas-area studio-canvas" aria-label="Mimari şema">
       <div className="canvas-toolbar">
+        {!readOnly && (
+          <div className="toolbar-group">
+            <Button
+              icon={Plus}
+              disabled={busy || preview}
+              onClick={() => onNew("component")}
+            >
+              Bileşen
+            </Button>
+            <Button
+              icon={Link2}
+              disabled={busy || preview || architecture.components.length < 2}
+              onClick={() => onNew("connection")}
+            >
+              Bağlantı
+            </Button>
+          </div>
+        )}
         <div className="toolbar-group">
-          <Button
-            icon={Plus}
-            disabled={busy || preview}
-            onClick={() => onNew("component")}
-          >
-            Bileşen
-          </Button>
-          <Button
-            icon={Link2}
-            disabled={busy || preview || architecture.components.length < 2}
-            onClick={() => onNew("connection")}
-          >
-            Bağlantı
-          </Button>
-        </div>
-        <div className="toolbar-group">
-          <button
-            className="icon-button"
-            aria-label={
-              markers ? "Bulgu işaretlerini gizle" : "Bulgu işaretlerini göster"
-            }
-            onClick={onMarkers}
-          >
-            {markers ? <Eye size={17} /> : <EyeOff size={17} />}
-          </button>
-          <button
-            className="icon-button"
-            aria-label="Otomatik yerleştir"
-            disabled={busy || preview}
-            onClick={() => commit("layout", "", auto)}
-          >
-            <LayoutGrid size={17} />
-          </button>
+          {!readOnly && (
+            <button
+              className="icon-button"
+              aria-label={
+                markers
+                  ? "Bulgu işaretlerini gizle"
+                  : "Bulgu işaretlerini göster"
+              }
+              onClick={onMarkers}
+            >
+              {markers ? <Eye size={17} /> : <EyeOff size={17} />}
+            </button>
+          )}
+          {!readOnly && (
+            <button
+              className="icon-button"
+              aria-label="Otomatik yerleştir"
+              disabled={busy || preview}
+              onClick={() => commit("layout", "", auto)}
+            >
+              <LayoutGrid size={17} />
+            </button>
+          )}
           <button
             className="icon-button"
             aria-label="Şemayı ekrana sığdır"
@@ -347,15 +356,22 @@ export function WorkspaceDiagram({
         nodeTypes={nodeTypes}
         edgeTypes={edgeTypes}
         onNodesChange={onNodesChange}
-        onNodeClick={(_, n) => onSelect({ kind: "component", id: n.id })}
-        onEdgeClick={(_, e) => onSelect({ kind: "connection", id: e.id })}
-        onConnect={(params) => onNew("connection", params)}
+        onNodeClick={(_, n) => onSelect?.({ kind: "component", id: n.id })}
+        onEdgeClick={(_, e) => onSelect?.({ kind: "connection", id: e.id })}
+        onConnect={(params) => onNew?.("connection", params)}
         onNodeDragStop={(_, n) => {
+          const previous =
+            project.state.positions[n.id] ||
+            positions.current[n.id] ||
+            auto[n.id];
+          if (previous?.x === n.position.x && previous?.y === n.position.y)
+            return;
           positions.current[n.id] = n.position;
-          commit("layout", "", { [n.id]: n.position });
+          commit?.("layout", "", { [n.id]: n.position });
         }}
-        nodesDraggable={!busy && !preview}
-        nodesConnectable={!busy && !preview}
+        nodesDraggable={!busy && !preview && !readOnly}
+        nodesConnectable={!busy && !preview && !readOnly}
+        elementsSelectable={!readOnly}
         deleteKeyCode={null}
         minZoom={0.1}
         maxZoom={2}
@@ -373,7 +389,11 @@ export function WorkspaceDiagram({
           <i className="legend-line power" />
           Güç
         </span>
-        <span>Bir öğeyi seçerek düzenleyin</span>
+        <span>
+          {readOnly
+            ? "Kesikli çizgiler önerilen değişiklikleri gösterir."
+            : "Bir öğeyi seçerek düzenleyin"}
+        </span>
       </div>
     </section>
   );

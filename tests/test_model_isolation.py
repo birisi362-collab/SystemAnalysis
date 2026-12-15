@@ -247,6 +247,41 @@ class ModelIsolationApiTests(unittest.TestCase):
         conversation = self.client.get(f"/api/projects/{self.p['id']}/conversation").json()
         self.assertEqual(conversation[-1]['result']['answer'], 'Merhaba.')
 
+    def test_malformed_proposal_stops_after_one_http_request(self):
+        self.content = '{"answer":'
+        response = self.client.post(f"/api/projects/{self.p['id']}/assistant",
+            headers=self.headers, json={
+                'version': self.p['version'], 'message': 'Birim ekle',
+                'mode': 'proposal', 'profile': 'internal_example', 'model': 'fixture',
+                'base_url': self.url,
+            })
+        job = self.wait_job(response.json()['id'])
+        self.assertEqual(job['error_code'], 'ASSISTANT_FORMAT')
+        diagnostics = self.client.get(f"/api/jobs/{job['id']}/diagnostics").json()
+        self.assertEqual(len(diagnostics['transport_calls']), 1)
+        self.assertIn('"connections"', self.received['messages'][0]['content'])
+
+    def test_incomplete_change_package_keeps_explanation_without_a_preview(self):
+        self.content = ('{"answer":"Önce iki yerleşim seçeneğini karşılaştıralım.",'
+                        '"commands":[{"action":"delete_component","id":"A"}')
+        response = self.client.post(f"/api/projects/{self.p['id']}/assistant",
+            headers=self.headers, json={
+                'version': self.p['version'], 'message': 'Birim nereye konmalı, düşünelim.',
+                'mode': 'proposal', 'profile': 'internal_example', 'model': 'fixture',
+                'base_url': self.url,
+            })
+        self.assertEqual(response.status_code, 200, response.text)
+        job = self.wait_job(response.json()['id'])
+        self.assertEqual(job['status'], 'completed', job)
+        turn = self.client.get(f"/api/projects/{self.p['id']}/conversation").json()[-1]
+        self.assertEqual(turn['result']['answer'], 'Önce iki yerleşim seçeneğini karşılaştıralım.')
+        self.assertEqual(turn['result']['commands'], [])
+        self.assertIn('önizlemeye alınmadı', turn['result']['response_notice'])
+        self.assertNotIn('preview', turn['result'])
+        project = self.client.get(f"/api/projects/{self.p['id']}").json()
+        self.assertEqual(project['version'], self.p['version'])
+        self.assertEqual(project['state'], self.p['state'])
+
     def test_internal_profile_opens_document_using_streamed_architecture(self):
         source = self.root/'requirements.txt'
         source.write_text('G-1: Sayaç ölçümü kaydedecektir.', encoding='utf-8')

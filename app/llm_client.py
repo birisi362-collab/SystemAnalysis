@@ -13,7 +13,8 @@ from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 import requests
 from urllib3.exceptions import ReadTimeoutError
-from .assistant_response import AssistantFormatError, chat_answer, parse_assistant_content, visible_text
+from .assistant_response import (AssistantFormatError, chat_answer, parse_assistant_content,
+                                 recover_proposal_answer, visible_text)
 from .chat_stream import collect_chat
 from .transport_diagnostics import safe_calls, safe_usage, redact_text, progress_snapshot
 
@@ -263,7 +264,14 @@ class LLMClient:
                     try:
                         result, record['assistant_format'] = parse_assistant_content(content)
                     except AssistantFormatError as exc:
-                        raise LLMError(exc.code, str(exc)) from exc
+                        try:
+                            answer = recover_proposal_answer(content) if exc.code == 'INVALID_JSON' else None
+                        except AssistantFormatError:
+                            answer = None
+                        if answer is None:
+                            raise LLMError(exc.code, str(exc)) from exc
+                        result = {'answer': answer, 'citations': [], 'commands': []}
+                        record['assistant_format'] = 'answer_only'
                     record['phase']='completed';return result
                 result=self._parse_json(content)
                 record['phase']='completed';return result

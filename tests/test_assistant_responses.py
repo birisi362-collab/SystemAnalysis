@@ -94,6 +94,27 @@ class AssistantResponseTests(unittest.TestCase):
                 parse_assistant_content(text)
             self.assertEqual(caught.exception.code, 'EMPTY_CONTENT')
 
+    def test_compact_format_is_the_only_request_even_for_plain_text(self):
+        with patch.object(self.client.session, 'post', return_value=self.response('Ölçüm aktarılabilir.')) as post:
+            result = self.run_reply()
+        post.assert_called_once()
+        system = post.call_args.kwargs['json']['messages'][0]['content']
+        self.assertIn('"connections"', system)
+        self.assertEqual(result['answer'], 'Ölçüm aktarılabilir.')
+        self.assertEqual(result['commands'], [])
+
+    def test_clarification_or_quote_mismatch_does_not_trigger_repair(self):
+        with patch.object(self.client.session, 'post', return_value=self.response('Hedef birim hangisi?')) as post:
+            result = run_assistant(self.client, 'Bağla', self.project, 'proposal')
+            self.assertEqual(result['commands'], [])
+            post.assert_called_once()
+        bad = dict(answer='Öneri', citations=[dict(source_id='G-01', quote='yanlış')])
+        with patch.object(self.client.session, 'post', return_value=self.response(json.dumps(bad))) as post:
+            with self.assertRaises(LLMError) as caught:
+                run_assistant(self.client, 'Bağla', self.project, 'proposal')
+            self.assertEqual(caught.exception.code, 'QUOTE_MISMATCH')
+            post.assert_called_once()
+
     def test_invalid_proposals_fail_after_one_attempt(self):
         for bad in ('{"answer":', '{"findings":[]}', '{"answer":"   "}'):
             with self.subTest(bad=bad):
@@ -102,6 +123,22 @@ class AssistantResponseTests(unittest.TestCase):
                         self.run_reply()
                 self.assertEqual(caught.exception.code, 'ASSISTANT_FORMAT')
                 post.assert_called_once()
+
+    def test_invalid_command_shape_keeps_only_the_valid_answer(self):
+        raw = {'answer': 'Seçenekleri tartışabiliriz.', 'commands': {'action': 'delete_source'}}
+        with patch.object(self.client.session, 'post', return_value=self.response(json.dumps(raw))) as post:
+            result = self.run_reply()
+        self.assertEqual(result['answer'], raw['answer'])
+        self.assertEqual(result['commands'], [])
+        self.assertIn('önizlemeye alınmadı', result['response_notice'])
+        post.assert_called_once()
+
+    def test_ambiguous_proposal_cannot_recover_as_a_single_answer(self):
+        body = '{"answer":"Birinci açıklama"} {"answer":"İkinci açıklama"}'
+        with patch.object(self.client.session, 'post', return_value=self.response(body)):
+            with self.assertRaises(LLMError) as caught:
+                self.run_reply()
+        self.assertEqual(caught.exception.code, 'ASSISTANT_FORMAT')
 
     def test_bad_quote_is_not_silently_dropped_or_format_retried(self):
         raw = {'answer': 'Belgede yazıyor.', 'citations': [{'source_id': 'G-01', 'quote': 'Uydurma'}]}
