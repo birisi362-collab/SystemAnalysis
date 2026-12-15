@@ -1,6 +1,69 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { api, pollJob, setToken } from "../src/workbench-api.js";
+import {
+  api,
+  pollJob,
+  setToken,
+  uploadDocument,
+} from "../src/workbench-api.js";
+
+test("upload reads the picked file before posting its bytes", async () => {
+  const fetch = globalThis.fetch;
+  const bytes = new Uint8Array([0, 22, 255]);
+  let posted = false;
+  globalThis.fetch = async (path, options) => {
+    posted = true;
+    assert.equal(path, "/api/documents?name=%C3%96l%C3%A7%C3%BCm.pdf");
+    assert.equal(options.headers["Content-Type"], "application/octet-stream");
+    assert.deepEqual(new Uint8Array(options.body), bytes);
+    return { ok: true, status: 200, json: async () => ({ path: "local.pdf" }) };
+  };
+  try {
+    const file = new File([bytes], "Ölçüm.pdf");
+    assert.deepEqual(await uploadDocument(file), { path: "local.pdf" });
+    assert.equal(posted, true);
+    posted = false;
+    file.arrayBuffer = async () => {
+      throw new DOMException("", "NotReadableError");
+    };
+    await assert.rejects(uploadDocument(file), { code: "FILE_READ" });
+    await assert.rejects(uploadDocument({ size: 0 }), { code: "FILE_EMPTY" });
+    await assert.rejects(uploadDocument({ size: 25 * 1024 * 1024 + 1 }), {
+      code: "FILE_TOO_LARGE",
+    });
+    assert.equal(posted, false);
+  } finally {
+    globalThis.fetch = fetch;
+  }
+});
+
+test("slow document transfers use their own deadline and report the timeout", async () => {
+  const original = {
+    fetch: globalThis.fetch,
+    setTimeout: globalThis.setTimeout,
+  };
+  let posts = 0;
+  globalThis.setTimeout = (callback, delay) => {
+    assert.equal(delay, 60000);
+    return original.setTimeout(callback, 0);
+  };
+  globalThis.fetch = (_path, { signal }) => {
+    posts++;
+    return new Promise((_resolve, reject) => {
+      signal.addEventListener("abort", () =>
+        reject(new DOMException("", "AbortError")),
+      );
+    });
+  };
+  try {
+    await assert.rejects(uploadDocument(new File(["data"], "Belge.txt")), {
+      code: "UPLOAD_TIMEOUT",
+    });
+    assert.equal(posts, 1);
+  } finally {
+    Object.assign(globalThis, original);
+  }
+});
 
 test("a failed mutation is explained and never blindly repeated", async () => {
   const original = globalThis.fetch;

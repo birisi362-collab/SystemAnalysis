@@ -9,31 +9,51 @@ export class ApiError extends Error {
   }
 }
 
+export async function uploadDocument(file) {
+  if (!file.size) throw new ApiError("Seçilen dosya boş.", "FILE_EMPTY");
+  if (file.size > 25 * 1024 * 1024)
+    throw new ApiError("Dosya en fazla 25 MB olabilir.", "FILE_TOO_LARGE");
+  let bytes;
+  try {
+    bytes = await file.arrayBuffer();
+  } catch {
+    throw new ApiError("Tarayıcı seçilen dosyayı okuyamadı.", "FILE_READ");
+  }
+  return api("/documents?name=" + encodeURIComponent(file.name), bytes, true);
+}
+
 export async function api(path, body, raw = false, renewed = false) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), raw ? 60000 : 15000);
   let response, result;
   try {
     response = await fetch("/api" + path, {
       method: body === undefined ? "GET" : "POST",
       headers: {
         "X-Workbench-Token": token,
-        ...(!raw ? { "Content-Type": "application/json" } : {}),
+        "Content-Type": raw ? "application/octet-stream" : "application/json",
       },
       body: body === undefined ? undefined : raw ? body : JSON.stringify(body),
       signal: controller.signal,
     });
     result = await response.json();
   } catch (error) {
+    if (raw && controller.signal.aborted)
+      throw new ApiError(
+        "Yerel uygulama 60 saniye içinde dosya isteğini yanıtlamadı.",
+        "UPLOAD_TIMEOUT",
+      );
     if (response && error.name !== "AbortError")
       throw new ApiError(
         "Uygulama beklenen yanıtı döndürmedi.",
         "RESPONSE_FORMAT",
       );
     throw new ApiError(
-      body === undefined
-        ? "Yerel uygulamayla bağlantı kesildi. run_app.bat ile uygulamayı açın; bağlantı geldiğinde durum yeniden okunacak."
-        : "Yerel uygulamaya ulaşılamadı. İşlemin kaydedilip kaydedilmediği doğrulanamadı; yeniden göndermeden önce güncel durumu kontrol edin.",
+      raw
+        ? "Dosya isteği sırasında yerel uygulamayla bağlantı kesildi. Uygulamayı açtığınız pencereyi kontrol edin."
+        : body === undefined
+          ? "Yerel uygulamayla bağlantı kesildi. Uygulamayı yeniden açın. Bağlantı geldiğinde durum yeniden okunacak."
+          : "Yerel uygulamaya ulaşılamadı. İşlemin kaydedilip kaydedilmediği doğrulanamadı; yeniden göndermeden önce güncel durumu kontrol edin.",
       "NETWORK",
     );
   } finally {

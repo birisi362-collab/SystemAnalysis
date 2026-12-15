@@ -20,6 +20,7 @@ from fastapi import FastAPI, HTTPException, Request
 from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from starlette.concurrency import run_in_threadpool
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from .llm_client import FixtureClient, LLMClient, LLMError
@@ -251,7 +252,7 @@ def create_app(data_dir=None, dist_dir=None):
                 runs.append(dict(path=str(path.parent), name=data['architecture']['system_name'], run=path.parent.name, model=data.get('run_metadata', {}).get('settings', {}).get('model', 'Bilinmiyor')))
             except (OSError, ValueError, KeyError):
                 continue
-        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='1.0', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
+        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='1.0.1', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
 
     @api.get('/api/projects')
     def projects():
@@ -496,6 +497,9 @@ def create_app(data_dir=None, dist_dir=None):
                 raise ValueError('Dosya en fazla 25 MB olabilir.')
         if not data:
             raise ValueError('Seçilen dosya boş.')
+        return await run_in_threadpool(save_document, name, suffix, data)
+
+    def save_document(name, suffix, data):
         folder = store.path.parent/'documents'/uuid.uuid4().hex
         folder.mkdir(parents=True)
         # Keep a readable name inside a unique owned directory; never use a supplied path.

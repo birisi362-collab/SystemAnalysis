@@ -1,8 +1,9 @@
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import { Upload, FolderOpen, Play, LoaderCircle } from "lucide-react";
 import { Button, Field, api } from "./workspace-ui.jsx";
 import { readableText } from "./review-labels.js";
 import { HistoryChanges } from "./history-changes.jsx";
+import { uploadDocument } from "./workbench-api.js";
 
 export function StartPanel({
   bootstrap,
@@ -25,20 +26,19 @@ export function StartPanel({
     [filename, setFilename] = useState(""),
     [working, setWorking] = useState(false),
     [error, setError] = useState("");
+  const documentOptions = useRef(null);
   const profile =
     resumeJob?.profile || retryJob?.profile || modelSettings.profile;
   const twoPass = value.two_pass ?? false;
   const set = (k, v) => setValue((s) => ({ ...s, [k]: v }));
   const receive = async (file) => {
-    if (!file) return;
+    if (!file || working) return;
     setWorking(true);
     setError("");
+    setFilename("");
+    setValue((s) => ({ ...s, input_path: "", demo: false }));
     try {
-      const result = await api(
-        "/documents?name=" + encodeURIComponent(file.name),
-        file,
-        true,
-      );
+      const result = await uploadDocument(file);
       if (result.project) {
         onProject(result.project);
         onClose();
@@ -47,7 +47,26 @@ export function StartPanel({
         setFilename(file.name);
       }
     } catch (e) {
-      setError(e.message);
+      const uncertain = [
+        "NETWORK",
+        "UPLOAD_TIMEOUT",
+        "RESPONSE_FORMAT",
+      ].includes(e.code);
+      if (
+        /\.(txt|docx|pdf)$/i.test(file.name) &&
+        (uncertain || e.code === "FILE_READ")
+      ) {
+        if (documentOptions.current) documentOptions.current.open = true;
+        setError(
+          `${e.message} Dosyanın tam yolunu Yerel belge yolu alanına girebilirsiniz.`,
+        );
+      } else if (/\.zip$/i.test(file.name) && uncertain) {
+        setError(
+          `${e.message} Paketi tekrar seçmeden önce sayfayı yenileyip Kaydedilmiş çalışmalar listesini kontrol edin.`,
+        );
+      } else {
+        setError(e.message);
+      }
     } finally {
       setWorking(false);
     }
@@ -102,7 +121,11 @@ export function StartPanel({
               aria-label="Belge veya çalışma paketi seç"
               accept=".txt,.docx,.pdf,.zip"
               disabled={working}
-              onChange={(e) => receive(e.target.files[0])}
+              onChange={(e) => {
+                const file = e.currentTarget.files[0];
+                e.currentTarget.value = "";
+                receive(file);
+              }}
             />
           </label>
         </>
@@ -154,13 +177,18 @@ export function StartPanel({
             İlk mimariden sonra ikinci tur değerlendirme yap
           </label>
         )}
-        <details>
+        <details ref={documentOptions}>
           <summary>Belge seçenekleri</summary>
           {!reevaluate && !resumeJob && (
             <Field label="Yerel belge yolu">
               <input
                 value={value.input_path}
-                onChange={(e) => set("input_path", e.target.value)}
+                disabled={working}
+                onChange={(e) => {
+                  setFilename("");
+                  setError("");
+                  set("input_path", e.target.value);
+                }}
               />
             </Field>
           )}
