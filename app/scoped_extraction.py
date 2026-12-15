@@ -256,7 +256,8 @@ def extract_fragment(group, known, call, progress, staged, *, adaptive=False, to
                      saved_notes=None, remember_notes=None):
     prompt = extraction_prompt(group, known, include_schema=not staged)
     if not staged:
-        return validated_fragment(call(SYSTEM + "\nReturn only one compact JSON object.", prompt), group)
+        system = SYSTEM + "\nWrite any assumptions in Turkish. Preserve original technical names and verbatim evidence."
+        return validated_fragment(call(system + "\nReturn only one compact JSON object.", prompt), group)
 
     notes = saved_notes
     if notes is None:

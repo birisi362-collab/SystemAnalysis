@@ -21,7 +21,7 @@ func launch() error {
 	interrupts := make(chan os.Signal, 1)
 	signal.Notify(interrupts, os.Interrupt)
 	defer signal.Stop(interrupts)
-	fmt.Println("Mimari Atolyesi 1.0.1  |  Ctrl+C: Durdur")
+	fmt.Println("Mimari Atolyesi 1.0.2  |  Ctrl+C: Durdur")
 	err = cmd.Run()
 	select {
 	case <-interrupts:

@@ -1,4 +1,4 @@
-# Mimari Atölyesi 1.0.1
+# Mimari Atölyesi 1.0.2
 
 Mimari Atölyesi, Teknik İster Dokümanı’ndan (TİD) düzenlenebilir bir sistem mimarisi taslağı oluşturur. Sistem mühendisleri, entegrasyon ve test ekipleri şemayı, ilgili isterleri ve inceleme bulgularını aynı çalışma alanında değerlendirebilir.
 
@@ -9,7 +9,7 @@ Mimari Atölyesi, Teknik İster Dokümanı’ndan (TİD) düzenlenebilir bir sis
 
 ## Windows kurulumu
 
-**Taşınabilir 1.0.1 paketi.** Windows x64 için ZIP arşivinin tamamını yazılabilir bir klasöre çıkarıp `MimariAtolyesi.exe` dosyasını açın. `runtime` klasörünü EXE ile birlikte tutun. [Kullanım kılavuzu](packaging/Kullanim-Kilavuzu-1.0.1.html) arşivde de bulunur. Veri ve çıktı klasörleri bu sürümde `runtime` altındadır. İsteğe bağlı SVG üretimi için Graphviz ayrıca gerekir.
+**Taşınabilir 1.0.2 paketi.** Windows x64 için ZIP arşivinin tamamını yazılabilir bir klasöre çıkarıp `MimariAtolyesi.exe` dosyasını açın. `runtime` klasörünü EXE ile birlikte tutun. [Kullanım kılavuzu](packaging/Kullanim-Kilavuzu-1.0.2.html) arşivde de bulunur. Veri ve çıktı klasörleri bu sürümde `runtime` altındadır. İsteğe bağlı SVG üretimi için Graphviz ayrıca gerekir.
 
 **Paket üretimi.** Temiz kaynak kopyasında Python 3.12, uv ve Go kurulu geliştirme ortamından `python packaging/build.py` çalıştırın. Dağıtımdan önce Windows üzerinde çevrimdışı örneği ve onaylı model bağlantısını sınayın.
 

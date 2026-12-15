@@ -65,6 +65,8 @@ Allowed actions:
 - delete_component or delete_connection: id=existing id; value={"cascade":true}. Explain dependent removals.
 - upsert_assumption: id=existing id or empty for new; value={id,text,rationale,source_ids,component_ids,
   connection_ids,status,note,alternative}; status=pending/accepted/rejected/waiting.
+  Write newly generated text, rationale, note and alternative in Turkish. Keep original technical
+  names and any quoted wording unchanged. Keep existing field text when proposing only a decision.
   Set a decision only if requested by the engineer. Do not reverse pending decisions provided below.
 Evidence arrays use {requirement_id,quote} and must match CURRENT source text. Engineering additions
 may have evidence=[]; say they are engineer proposals. Never fabricate original-document evidence.

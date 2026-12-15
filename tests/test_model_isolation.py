@@ -250,10 +250,11 @@ class ModelIsolationApiTests(unittest.TestCase):
     def test_internal_profile_opens_document_using_streamed_architecture(self):
         source = self.root/'requirements.txt'
         source.write_text('G-1: Sayaç ölçümü kaydedecektir.', encoding='utf-8')
+        assumption = 'Ölçümün saklama süresi açık bırakılmıştır.'
         body = json.dumps({'system_name': 'Ölçüm', 'components': [
             {'id': 'meter', 'name': 'Sayaç', 'evidence': [
                 {'requirement_id': 'G-1', 'quote': 'Sayaç ölçümü kaydedecektir.'}
-            ]}], 'connections': []}, ensure_ascii=False)
+            ]}], 'connections': [], 'assumptions': [assumption]}, ensure_ascii=False)
         requests = []
 
         def events(payload):
@@ -275,9 +276,11 @@ class ModelIsolationApiTests(unittest.TestCase):
         self.assertEqual(requests[0]['reasoning_effort'], 'low')
         self.assertTrue(requests[0]['stream'])
         self.assertNotIn('temperature', requests[0])
+        self.assertIn('Write every assumption\n    in Turkish', requests[0]['messages'][0]['content'])
         self.assertIn('SOURCE REQUIREMENTS', requests[0]['messages'][1]['content'])
         project = self.client.get('/api/projects/' + job['project_id']).json()
         self.assertEqual(project['state']['architecture']['components'][0]['name'], 'Sayaç')
+        self.assertEqual([item['text'] for item in project['state']['assumption_records']], [assumption])
         diagnostics = self.client.get('/api/jobs/' + job['id'] + '/diagnostics').text
         self.assertNotIn('PRIVATE', diagnostics)
         from pathlib import Path

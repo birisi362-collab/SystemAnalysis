@@ -38,6 +38,7 @@ class ScopedReviewTests(unittest.TestCase):
         sizes = []
 
         def response(system, prompt):
+            self.assertIn('Write any assumptions in Turkish', system)
             rows = json.loads(prompt.splitlines()[0].removeprefix('Source records: '))
             sizes.append(len(rows))
             if len(rows) == 3:

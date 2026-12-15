@@ -34,7 +34,9 @@ CORE RULES
 8. Use stable snake_case IDs.
 9. External systems belong in category `external` only when they are outside the modeled system boundary.
 10. Do not assume a missing connection is present just because it would be normal engineering practice.
-11. Preserve ambiguity in `assumptions` rather than silently resolving it.
+11. Preserve ambiguity in `assumptions` rather than silently resolving it. Write every assumption
+    in Turkish, including when the source is in another language. Keep official names and
+    protocol identifiers as written in the source, and keep evidence quotes verbatim.
 12. A behavior or data product implies an architectural interface only when the source requires an
     interaction across modeled components or the system boundary at the document's level of detail.
     Do not invent endpoints or interfaces from a component's internal behavior.
