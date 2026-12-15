@@ -1,86 +1,86 @@
-# Mimari Atölyesi — System Architecture Analyzer
+# Mimari Atölyesi 1.0.2
 
-Gereksinim belgesinden mimari taslak oluşturur; mühendisin kaynak metni, şemayı ve yapay zekâ önerilerini aynı çalışma alanında incelemesini sağlar. Bileşenler ve bağlantılar düzenlenebilir, eklenebilir ve kaldırılabilir. Yapay zekâ bulguları öneri olarak sunulur; şema değişikliklerini mühendis önizleyerek uygular.
+Mimari Atölyesi, Teknik İster Dokümanı’ndan (TİD) düzenlenebilir bir sistem mimarisi taslağı oluşturur. Sistem mühendisleri, entegrasyon ve test ekipleri şemayı, ilgili isterleri ve inceleme bulgularını aynı çalışma alanında değerlendirebilir.
 
-Arayüz **React + React Flow**, yerel servis **FastAPI**, kalıcı çalışma kaydı **SQLite** kullanır. Uygulama bilgisayarınızda `http://127.0.0.1:8766` adresinde çalışır. Canlı model değerlendirmesinde belge ve mimari içeriği seçtiğiniz model sağlayıcısına gönderilir.
+- **Şema oluşturma ve düzenleme.** TİD’de tarif edilen bileşenleri, arayüzleri ve bağlantıları çıkarın. Şema öğelerini ekleyin, düzenleyin veya kaldırın.
+- **Kaynak izlenebilirliği.** Bir şema öğesinden ilgili TİD maddesine, kaynak maddeden de ilişkili şema öğelerine gidin.
+- **Teknik inceleme ve asistan.** Olası eksikleri, belirsizlikleri ve tutarsızlıkları inceleyin. Seçili bir ister veya şema öğesi hakkında soru sorun ve değişiklik önerisi isteyin.
+- **Mühendis onayı ve geçmiş.** Şema ve TİD değişikliklerini önceki hâlleriyle karşılaştırıp onaylayın. Varsayımları gerekçeleriyle değerlendirin ve çalışma geçmişini saklayın.
 
-## Kurulum ve çalıştırma
+## Windows kurulumu
 
-Windows için doğrulanmış çalışma ortamı **Python 3.12**'dir. İlk kurulum için Python 3.12 ve Git gerekir. Hazır arayüz `web/dist` içinde bulunduğundan normal kullanımda Node.js kurulumu gerekmez.
+**Taşınabilir 1.0.2 paketi.** Windows x64 için ZIP arşivinin tamamını yazılabilir bir klasöre çıkarıp `MimariAtolyesi.exe` dosyasını açın. `runtime` klasörünü EXE ile birlikte tutun. [Kullanım kılavuzu](packaging/Kullanim-Kilavuzu-1.0.2.html) arşivde de bulunur. Veri ve çıktı klasörleri bu sürümde `runtime` altındadır. İsteğe bağlı SVG üretimi için Graphviz ayrıca gerekir.
 
-PowerShell'de:
+**Paket üretimi.** Temiz kaynak kopyasında Python 3.12, uv ve Go kurulu geliştirme ortamından `python packaging/build.py` çalıştırın. Dağıtımdan önce Windows üzerinde çevrimdışı örneği ve onaylı model bağlantısını sınayın.
+
+### Kaynaktan çalıştırma
+
+Windows’ta doğrulanan Python sürümü **3.12**’dir. Git ile aşağıdaki sürüm dalını indirin. Uygulamayı kullanmak için gerekli arayüz derlemesi depoda bulunur.
 
 ```powershell
-git clone https://github.com/birisi362-collab/SystemAnalysis.git
+git clone --branch feature/interactive-engineering-workspace https://github.com/birisi362-collab/SystemAnalysis.git
 cd SystemAnalysis
 py -3.12 -m venv .venv-workbench
 .\.venv-workbench\Scripts\python.exe -m pip install -r requirements-workbench.txt
-Copy-Item .env.example .env
-```
-
-`.env` dosyasında kullanacağınız sağlayıcının anahtarını doldurun. Örneğin OpenRouter profili `OPENROUTER_API_KEY` alanını kullanır. Anahtar **Belge aç / Yeni değerlendirme → Bağlantı ve gelişmiş seçenekler** alanından ilgili işlem için de girilebilir.
-
-Ardından:
-
-```powershell
 .\run_app.bat
 ```
 
-Sonraki açılışlarda **`run_app.bat` dosyasına çift tıklamak yeterlidir**. Tarayıcı otomatik açılır. Uygulamayı kapatmak için açılan terminalde **Ctrl+C** kullanın. `py` komutu bulunmuyorsa sanal ortamı kurulu Python 3.12'nin tam yoluyla oluşturun.
+`py` komutu bulunamazsa sanal ortamı kurulu Python 3.12’nin tam yoluyla oluşturun. Sonraki açılışlarda `run_app.bat` dosyasını çalıştırın. Arayüz varsayılan olarak [http://127.0.0.1:8766](http://127.0.0.1:8766) adresinde açılır. Uygulamayı kapatmak için başlatma terminalinde **Ctrl+C** kullanın.
 
-Başlatıcı `.venv-workbench` ortamını öncelikle seçer ve sunucuyu açmadan önce güvenli bağlantı ortamını kontrol eder. Aynı proje ve veri klasörüyle uygulama zaten çalışıyorsa mevcut uygulamayı açar.
-
-Alternatif başlatma ve farklı port:
+Varsayılan port doluysa aynı klasörden farklı bir port seçebilirsiniz.
 
 ```powershell
-.\.venv-workbench\Scripts\python.exe run_workbench.py
 .\.venv-workbench\Scripts\python.exe run_workbench.py --port 8769
 ```
 
-Başka bir servis varsayılan portu kullanıyorsa farklı port seçebilirsiniz. Veri klasörü isteğe bağlı `--data-dir` parametresiyle değiştirilebilir.
+### Model seçimi
 
-## Güncel çalışma akışı
+- **Kurum içi model.** Üst çubuktaki **Model Ayarları** bölümünde ilgili iç ağ profilini seçin. Kurumunuzun verdiği model adını ve API taban adresini, servis gerektiriyorsa API anahtarını girin.
+- **API anahtarıyla kullanım.** Anahtarı **Model Ayarları** ekranına girebilirsiniz. Bu anahtar açık sayfanın oturumunda tutulur. Kalıcı yerel ayar için `.env.example` dosyasını `.env` adıyla kopyalayıp ilgili sağlayıcı anahtarını doldurun. Ortak `LLM_MODEL` ve `LLM_BASE_URL` değişkenleri tanımlandığında profil varsayılanlarını geçersiz kılar.
+- **Çevrimdışı örnek.** **Belge aç → Belge seçenekleri → Örnek verilerle çevrimdışı dene → Analizi başlat** ile hazır örnek üzerinden şema ve çalışma alanını deneyin. Bu akış model servisine bağlanmadan çalışır.
 
-1. **Belge aç** ile TXT, DOCX veya metin içeren PDF seçin. Aynı pencereden kaydedilmiş bir çalışma, önceki analiz çıktısı veya çalışma ZIP paketi de açılabilir.
-2. Model profilini seçip **Analizi başlat** düğmesine basın. İlk aşama mimariyi çıkarır; ikinci aşama kaynak metinle birlikte değerlendirip mühendislik bulguları üretir. Anahtarsız denemek için **Bağlantı ve gelişmiş seçenekler → Örnek verilerle çevrimdışı dene** seçeneğini kullanın.
-3. Solda kaynak belgeyi, ortada etkileşimli şemayı, sağda seçilen öğenin ayrıntılarını ve önerileri görün. Kaynak metne veya şema öğesine tıklayarak ilişkili bilgileri inceleyin.
-4. Bileşen ve bağlantıları seçerek düzenleyin; araç çubuğundan yeni öğe ekleyin. Bağlantı yönü düzenlenebilir; çift yönlü ve aynı iki birim arasındaki birden fazla bağlantı desteklenir. Şemayı sürükleyerek yerleştirebilir veya otomatik yerleşim kullanabilirsiniz.
-5. **Öneriler ve notlar** bölümündeki bulguyu açın, açıklamasını ve varsa değişiklik önerisini inceleyin. Öneriyi önizleyip **Uygula** ile tasarıma ekleyin. Kendi inceleme notlarınızı da ekleyebilirsiniz.
-6. Konuları **Bekleyen**, **Bilgi bekleyen** ve **Tamamlanan** durumlarıyla takip edin. Mühendis kararlarını gerekçelendirebilir; **Geçmiş** üzerinden değişiklikleri karşılaştırabilir ve geri al/yinele kullanabilirsiniz.
-7. Düzenlenmiş tasarımı tekrar inceletmek için **Yeni değerlendirme** başlatın. Yeni bulgular öneri listesine eklenir; mevcut şema kendiliğinden değiştirilmez.
+Canlı analiz ve sohbet, kaynak metni ve ilgili proje içeriğini seçtiğiniz model servisine gönderir. Kurum belgelerini kurumunuzun o belge için onayladığı servisle işleyin.
 
-Ana çalışma alanı otomatik validasyon uyarılarını çözme veya kaynak ilişkilerini tek tek kanıtlama üzerine kurulmaz. Model yanıtındaki biçim, kaynak alıntısı ve öğe kimliği sorunları uygulama içinde denetlenir; kullanılamayan sonuçlar **Değerlendirme ayrıntıları** içinde açıklanır.
+## Çalışma akışı
 
-## Değerlendirme süresi ve hata durumları
+1. **Belgeyi açın ve taslağı oluşturun.** **Belge aç** ile TXT, DOCX veya metin içeren PDF seçin, model profilini belirleyin ve **Analizi başlat** düğmesine basın. İlk şemanın ardından otomatik inceleme de istiyorsanız **İlk mimariden sonra ikinci tur değerlendirme yap** kutusunu işaretleyin.
+2. **Şemayı ve dayanakları inceleyin.** **Şema** sekmesinde bileşenleri ve bağlantıları seçin. İlgili kaynak alıntılarını ve öğe ayrıntılarını inceleyin. Yeni öğe ekleyebilir, bağlantı yönlerini düzenleyebilir ve yerleşimi değiştirebilirsiniz.
+3. **TİD çalışma sürümünü düzenleyin.** **TİD** sekmesinde maddeleri arayın veya bölümlere göre gezin. Maddeleri düzenleyin ya da **Şemaya göre güncelleme öner** ile asistandan bir taslak isteyin. Orijinal belge korunur. Çalışma sürümünü Word veya TXT olarak dışa aktarabilirsiniz.
+4. **Varsayımları ve bulguları değerlendirin.** **Varsayımlar** sekmesinde varsayımları gerekçenizle kabul veya reddedin. **Öneriler ve notlar** bölümünde bulguları inceleyip kendi notlarınızı ekleyin. Bağlı teknik dayanak değişirse ilgili karar yeniden incelemeye açılabilir ve önceki gerekçe geçmişte kalır.
+5. **Asistanla çalışın ve değişiklikleri önizleyin.** Bir TİD maddesi veya şema öğesi seçip sohbeti açtığınızda seçiminiz asistan için bağlam olur. **Gönder** ile soru sorun, **Değişiklik öner** ile düzenleme paketi isteyin. Önizlemede önceki ve önerilen hâli karşılaştırın, etkilenen varsayımları inceleyin ve **Değişiklikleri uygula** ile onaylayın.
+6. **Güncel tasarımı yeniden inceletin.** **Yeni değerlendirme** güncel şemayı, çalışma TİD’ini ve mühendis kararlarını kullanarak yeni bulgular üretir. Bulgular öneri listesine eklenir. Önceki düzenlemelere ve karar gerekçelerine **Geçmiş** üzerinden ulaşabilir, değişiklikleri geri alabilir veya yineleyebilirsiniz.
 
-**Bağlantı ve gelişmiş seçenekler** içinde iki ayrı sınır bulunur:
+Model çıktısı bir mühendislik taslağıdır. Kaynak alıntısı ve bağlantı ucu kontrolleri kayıtların tutarlılığını denetler. Teknik doğruluğu mühendis değerlendirir.
 
-| Ayar | Anlamı |
-| --- | --- |
-| Çıktı token sınırı | Her model çağrısının çıktı bütçesi. Arayüz başlangıcı 32.768'dir; seçilen sağlayıcının sınırları geçerlidir. |
-| Toplam süre sınırı | İşlemdeki bütün model çağrılarını ve sınırlı yeniden denemeleri kapsar. Arayüz başlangıcı 600 saniyedir. Yeni belgede mimari çıkarımı ve ikinci inceleme bu bütçeyi paylaşır. |
+## Model süreleri ve yarım kalan işler
 
-Küçük tasarımlar tek çağrıda, büyük değerlendirmeler bölüm bölüm incelenir. Büyük belgelerde bölümler arası ilişkiler ayrıca değerlendirilir. Çıktı kesildiğinde bölüm küçültülebilir; her değerlendirmede en fazla 8 bölüm çağrısı yapılır. Tamamlanamayan işler saklanır. İlk mimari çıkarımının belge boyutu sınırı ayrı uygulanır.
+**Model Ayarları → Gelişmiş model ayarları** bölümünde çıktı token sınırı ve süre sınırları düzenlenir. Token sınırı modelin üretebileceği yanıt bütçesidir. Seçilen servis kendi bağlam, çıktı, kota ve ağ geçidi sınırlarını uygulayabilir.
 
-- **İlerleme alanı:** geçen süreyi, bölüm durumunu ve toplam süre sınırını gösterir.
-- **Değerlendirmeyi durdur:** devam eden yerel isteği keser; tamamlanan bölüm sonuçları korunur. Sağlayıcı tarafındaki üretimin veya ücretlendirmenin durduğu garanti edilmez.
-- **Değerlendirme ayrıntıları:** hata nedenlerini, kullanılamayan bulguları, sağlayıcı açıklamasını ve bildirilen token kullanımını gösterir. Teşhis kaydı indirilebilir.
-- **Eksik bölümleri yeniden dene:** başarılı sonuçları koruyarak eksik işleri sürdürür. Şema değişmişse güncel tasarım için yeni değerlendirme başlatın.
-- **Bağlantı kesintisi:** arayüz durumu açıkça belirtir ve aynı işin durumuna yeniden bağlanmayı dener. Servis kapandıysa `run_app.bat` ile yeniden açın. Yarım kalan değerlendirmeler açılışta kesintiye uğramış olarak işaretlenir.
+- **İlk mimari.** Uygun profillerde kısa belgeler bütün olarak gönderilir. Daha uzun belgelerde veya yanıt sınırına ulaşıldığında kaynak grupları üzerinden çıkarım yapılabilir. Uygulama devam kaydı oluşturduysa aynı belge ve profille **İlk mimariye devam et** seçilebilir.
+- **Yeniden değerlendirme.** Küçük tasarımlar tek istekte incelenebilir. Daha büyük tasarımlarda değerlendirme birden fazla bölümde yürütülebilir. İncelenemeyen bölümler veya tamamlanamayan çapraz inceleme sonuçta belirtilir. **Eksik bölümleri yeniden dene** mevcut geçerli sonuçları kullanarak kalan işleri sürdürür. Tasarım değiştiyse **Yeni değerlendirme** başlatın.
+- **Ayrı süre sınırları.** Destekleyen iç ağ profillerinde ilk mimari için istek başına veri bekleme sınırı ve toplam analiz süresi ayrı verilir. Toplam analiz süresindeki `0` değeri uygulamadaki toplam süre sınırını kapatır. İstek başına süre ve sunucu sınırları geçerliliğini korur.
+- **İptal ve yeniden bağlanma.** Aynı anda bir model işi çalışır. **Değerlendirmeyi durdur** yerel isteği keser ve tamamlanan sonuçları korur. Ağ bağlantısı kesildiğinde arayüz aynı işin durumunu yeniden okumayı dener.
 
-Model bağlantıları ayrı işlemlerde çalışır; bağlantı ortamındaki yerel çökme uygulamanın tamamını kapatmaz. Windows sisteminin güvenilir sertifika deposu kullanılır; özel CA dosyası ayarı da desteklenir.
+## Sorun giderme
 
-Ayrıntılı açıklama: **[Değerlendirme ve teşhis](docs/DEGERLENDIRME_TEHSISI_TR.md)**.
+İlk analiz ve yeniden değerlendirmede **Değerlendirme ayrıntıları**, asistan sohbetinde **İstek ayrıntıları** bölümünü açın. HTTP durumunu, sağlayıcının bildirdiği hata kodunu ve istek kimliğini, süreyi ve varsa token kullanımını burada görebilirsiniz. Ayrıntıları JSON olarak indirebilirsiniz.
 
-## Kayıt, dışa aktarma ve başka bilgisayarda devam etme
+- **Yerel uygulama açılmıyor veya bağlantı kesildi.** Başlatma terminalindeki hatayı kontrol edin. Uygulama durduysa `run_app.bat` ile yeniden açın. Python güvenli bağlantı kontrolü başarısızsa yukarıdaki Python 3.12 ve `.venv-workbench` kurulumunu tamamlayın.
+- **Kurum içi HTTPS bağlantısında sertifika hatası.** Windows’ta uygulama sistemin güvenilir sertifika deposunu kullanır. Kurumunuz özel bir PEM sertifika paketi sağladıysa `.env` içinde örneğin `LLM_CA_BUNDLE=C:\certs\company-ca-bundle.pem` tanımlayın ve uygulamayı yeniden başlatın.
+- **HTTP 401, 403 veya 429.** Sırasıyla anahtarı, seçili modele erişim yetkisini ya da sağlayıcının istek ve kota sınırlarını kontrol edin.
+- **HTTP 504 veya süre aşımı.** Teşhis ekranındaki HTTP durumunu ve süreyi kontrol edin. Sunucu ekibi, varsa istek kimliğiyle ağ geçidi ve model günlüklerini eşleştirebilir. Yerel süreyi artırmak servis tarafındaki süre sınırını değiştirmez.
+- **Yanıt kesildi veya model görünür içerik üretemedi.** Teşhis kaydındaki bitiş nedenini ve varsa token kullanımını inceleyin. Çıktı sınırına ulaşıldıysa model profilini veya çıktı bütçesini değerlendirin. Düşünme bütçesi sorunu için kullanılan servisin desteklediği model ayarlarını kontrol edin. Servis destekliyorsa sohbet için **Sohbet yanıtını akışla al (SSE)** seçeneğini açıp teşhiste ilk görünür metnin ne zaman geldiğine bakabilirsiniz.
+- **Taranmış PDF’de metin okunamadı.** Dokümanın metin içeren PDF, DOCX veya TXT sürümünü kullanın.
 
-Çalışmalar ve mühendis değişiklikleri varsayılan olarak **`workbench_data/reviews.sqlite3`** içinde kalıcı tutulur. İlk model çıktısı başlangıç kaydı olarak korunur. Yeni analizlerin çıktı dosyaları `outputs` klasöründe oluşur.
+## Kayıt, dışa aktarma ve güncelleme
 
-Üst çubuktaki **Çalışmayı dışa aktar** düğmesi çalışma ZIP paketini indirir. Paket güncel şemayı, özgün model çıktısını, mühendis kararlarını, yerleşimi ve değişiklik geçmişini içerir. Başka bilgisayarda uygulamayı kurduktan sonra **Belge aç** ile bu ZIP paketini açabilirsiniz. Tüm yerel arşivi taşımak için uygulama kapalıyken `workbench_data` klasörünü yedekleyip kopyalayabilirsiniz.
+Projeler ve mühendis değişiklikleri varsayılan olarak `workbench_data/reviews.sqlite3` içinde tutulur. Analiz dosyaları `outputs/` klasörüne yazılır. Rapor ve Mermaid şeması dosya olarak üretilir. SVG çıktısı için Graphviz’in `dot` komutu, etkileşimli arayüz için hazır web derlemesi kullanılır.
 
-GitHub kaynak kodunu ve hazır arayüzü taşır. `.env`, sanal ortamlar, `workbench_data`, `outputs` ve `reports` GitHub'a gönderilmez. Çalışma paketleri ve teşhis dosyaları kaynak belge içeriğini barındırabilir.
+**Çalışmayı dışa aktar** ile güncel şemayı, TİD çalışma sürümünü, varsayımları, sohbeti, kararları ve değişiklik geçmişini içeren bir ZIP paketi alın. Başka bir kurulumda **Belge aç** ile paketi açarak devam edebilirsiniz. Tüm yerel çalışma arşivini yedeklemek için uygulamayı kapatıp `workbench_data/` klasörünü kopyalayın. Ham analiz kayıtlarını saklamak için `outputs/` klasörünü de yedekleyin.
 
-Mevcut kurulumun kodunu güncellemek için önce uygulama terminalini Ctrl+C ile kapatın, proje klasöründe çalıştırın:
+Çalışma paketleri ve analiz dosyaları belge içeriği barındırabilir. Depo değişikliklerine `.env`, yerel çalışma klasörleri ve kullanıcı çıktılarını eklemeyin.
+
+Güncelleme için açık uygulama terminalini **Ctrl+C** ile durdurun. Yukarıdaki sürüm dalını izleyen proje klasöründe aşağıdaki komutları çalıştırın.
 
 ```powershell
 git pull --ff-only
@@ -88,49 +88,15 @@ git pull --ff-only
 .\run_app.bat
 ```
 
-## Geliştirme ve test
+## Test ve arayüz derleme
 
-Backend testleri:
-
-```powershell
-.\.venv-workbench\Scripts\python.exe -m unittest discover -s tests -v
-```
-
-Windows'ta `run_tests.bat` da aynı test paketini çalıştırır.
-
-Arayüz kaynaklarını değiştirirken Node.js ve npm gerekir:
+Windows’ta Python testlerini `run_tests.bat` ile çalıştırabilirsiniz. Arayüz kaynaklarını değiştiriyorsanız Node.js ve npm ile `web` klasöründe şu adımları çalıştırın.
 
 ```powershell
 cd web
 npm ci
 node --test tests/*.test.js
 npm run build
-cd ..
 ```
 
-`run_app.bat` hazır `web/dist` derlemesini sunar. Arayüz kaynakları değiştiğinde `npm run build` çalıştırın ve tarayıcıyı yenileyin. Backend değişikliklerinde uygulamayı yeniden başlatın.
-
-Ek geliştirici araçları, çevrimdışı örnekler, kayıtlı yanıt replay ve model karşılaştırmaları için **[Değerlendirme rehberi](docs/DEGERLENDIRME_REHBERI_TR.md)** bulunur. Çevrimdışı örnek sonuçları canlı model başarısının ölçümü değildir.
-
-## Sınırlar
-
-- Model çıktısı mühendis incelemesi gerektirir; alıntı ve biçim kontrolleri mühendislik doğruluğunu garanti etmez.
-- Taranmış/metinsiz PDF için OCR akışı bulunmaz. İlk mimari çıkarımına sığmayan belgeleri anlamlı bölümlere ayırmak gerekir.
-- Çok büyük belgenin tamamında çapraz inceleme yapılamazsa bu eksiklik teşhis kaydında belirtilir.
-- Model erişimi, kota, yanıt süresi ve token sınırları seçilen sağlayıcıya bağlıdır. Uygulama model profilini otomatik değiştirmez.
-- Graphviz tabanlı SVG çıktısı için sistemde `dot` gerekir. Etkileşimli şema Graphviz kurulumu olmadan çalışır; SVG üretilemese de diğer çıktılar korunur.
-- Yerel uygulama tek bilgisayarda kullanım içindir; çok kullanıcılı internet yayını veya ekip yetkilendirmesi içermez.
-
-## Kaynak kodunun düzeni
-
-| Konum | İçerik |
-| --- | --- |
-| `run_app.bat`, `run_workbench.py` | Uygulama başlatıcıları |
-| `app/workbench.py` | Yerel API ve analiz işleri |
-| `app/review_store.py` | Kalıcı projeler, mühendis değişiklikleri ve geçmiş |
-| `app/review_runner.py` | Bölümlü ve sürdürülebilir model değerlendirmesi |
-| `app/llm_client.py`, `app/llm_worker.py` | Model bağlantısı, işlem yalıtımı ve süre/iptal yönetimi |
-| `web/src` | Etkileşimli arayüz kaynakları |
-| `web/dist` | Kullanıma hazır arayüz derlemesi |
-| `profiles` | Model sağlayıcısı profilleri |
-| `tests`, `web/tests` | Backend ve arayüz mantığı testleri |
+Uygulama `web/dist` derlemesini sunar. Arayüzü güncelledikten sonra tarayıcıyı yenileyin. Python kodu değiştiğinde uygulamayı yeniden başlatın.

@@ -37,6 +37,11 @@ class CatalogTests(unittest.TestCase):
     def test_heading_and_requirement(self):
         e=build_catalog('1. Overview\nG-01: A shall work.\nG-02: B shall work.')
         self.assertEqual(len(e),2);self.assertEqual(e[0].section,'1. Overview')
+    def test_tid_ids_are_preserved_without_merging_consecutive_entries(self):
+        entries = build_catalog('TİD-006: Birinci ister.\nTID-007: İkinci ister.')
+        self.assertEqual([entry.requirement_id for entry in entries], ['TID-006', 'TID-007'])
+        self.assertEqual([entry.locations for entry in entries], [['line:1'], ['line:2']])
+
     def test_docx_order(self):
         from docx import Document
         with tempfile.TemporaryDirectory() as d:
@@ -102,6 +107,15 @@ class TransportTests(unittest.TestCase):
         with patch.object(c.session,'post',return_value=self.response(429)) as p,patch('app.llm_client.time.sleep'):
             with self.assertRaises(LLMError) as e:c.extract_json('x','y')
         self.assertEqual(p.call_count,2);self.assertEqual(e.exception.code,'RATE_LIMIT')
+    def test_gateway_timeout_is_not_retried_and_keeps_http_status(self):
+        client = self.client()
+        with patch.object(client.session, 'post', return_value=self.response(504)) as post:
+            with self.assertRaises(LLMError) as error:
+                client.extract_json('system', 'user')
+        self.assertEqual(post.call_count, 1)
+        self.assertEqual(error.exception.code, 'GATEWAY_TIMEOUT')
+        self.assertEqual(client.calls[0]['http_status'], 504)
+
     def test_401_no_retry(self):
         c=self.client()
         with patch.object(c.session,'post',return_value=self.response(401)) as p:
@@ -145,6 +159,17 @@ class PipelineTests(unittest.TestCase):
             self.assertEqual(result.review_status,'failed');self.assertTrue(result.architecture.components)
     def test_one_pass_is_skipped(self):
         with tempfile.TemporaryDirectory() as d:self.assertEqual(run(str(INPUT),str(Path(d)/'out'),FixtureClient(FIXTURE),False).review_status,'skipped')
+    def test_full_source_reaches_initial_analysis_beyond_old_character_limit(self):
+        client = FixtureClient(FIXTURE)
+        with tempfile.TemporaryDirectory() as d:
+            source = Path(d) / 'large.txt'
+            source.write_text('TID-001: ' + 'x' * 61000 + '\nTID-002: Last requirement.', encoding='utf-8')
+            out = Path(d) / 'out'
+            run(str(source), str(out), client, two_pass=False)
+            prompt = json.loads((out / 'run_record.json').read_text())['exchanges'][0]['user_prompt']
+            self.assertIn('x' * 61000, prompt)
+            self.assertIn('Last requirement.', prompt)
+
     def test_budget_before_llm(self):
         c=FixtureClient(FIXTURE)
         with tempfile.TemporaryDirectory() as d:

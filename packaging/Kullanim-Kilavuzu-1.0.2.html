@@ -1,0 +1,22 @@
+<!doctype html><html lang="tr"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mimari Atölyesi 1.0.2 • Kullanım kılavuzu</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#eff4f6;color:#193547;font:16px/1.54 'Segoe UI',sans-serif}main{max-width:820px;margin:24px auto;background:white;padding:5%}header{border-top:6px solid #087b76;padding-top:18px}small{color:#076961;font-weight:bold;letter-spacing:2px}h1{font-size:34px;line-height:1.15;margin:10px 0}h2{font-size:19px;margin:22px 0 4px;color:#075d61}p{margin:5px 0 10px}aside{background:#e5f5f1;padding:14px 18px;border-left:4px solid #07857a;margin:16px 0}code{overflow-wrap:anywhere}a{color:#075d61}section{break-inside:avoid}@media print{body{font-size:10pt;background:white}main{padding:0;margin:0}h2{margin-top:12px;font-size:13pt}h1{font-size:23pt}aside{padding:6px 12px}}
+</style>
+<main><header><small>WINDOWS x64 &nbsp; / &nbsp; SÜRÜM 1.0.2</small><h1>Mimari Atölyesi</h1>Hızlı kullanım kılavuzu</header>
+<section><h2>01 &nbsp; Uygulamayı açın</h2>
+<p>ZIP dosyasına sağ tıklayıp <b>Tümünü ayıkla</b> seçeneğini kullanın. Belgeler altında yazma izniniz olan bir klasör seçin. <b>MimariAtolyesi.exe</b> dosyasını çift tıklayın. Yanındaki <code>runtime</code> klasörünü aynı yerde tutun. Python kurulumu gerekmez.</p>
+<p>Konsol açık kalmalıdır. Tarayıcı otomatik açılmazsa <a href="http://127.0.0.1:8766">http://127.0.0.1:8766</a> adresine gidin.</p></section>
+<aside><b>İlk deneme için model bağlantısı gerekmez.</b><br>Belge aç → Belge seçenekleri → Örnek verilerle çevrimdışı dene → Analizi başlat. Şemada sıcaklık sensörünü ve kontrol birimini bulun. Bağlantıyı seçip kaynak isterle karşılaştırın.</aside>
+<section><h2>02 &nbsp; Kendi belgenizi analiz edin</h2>
+<p><b>Model Ayarları</b> bölümünde onaylı profili seçin. API taban adresini, model adını ve gerekiyorsa anahtarı girin. Canlı analiz ve sohbet, belge içeriğini seçilen servise gönderir. Kurum belgeleri için yalnızca yetkili servisi kullanın.</p>
+<p><b>Belge aç</b> ile TXT, DOCX veya metin içeren PDF seçin. İlk şemadan sonra teknik inceleme de isterseniz ikinci tur seçeneğini işaretleyin. <b>Analizi başlat</b> düğmesine basın.</p></section>
+<section><h2>03 &nbsp; Şemayı kontrol edin ve geliştirin</h2>
+<p><b>Şema</b> üzerinde bir birim veya bağlantı seçerek dayanağını okuyun. <b>TİD</b> sekmesinde ilgili maddeyi inceleyin. <b>Varsayımlar</b> bölümünde kararınızı gerekçesiyle kaydedin.</p>
+<p>Seçili öğe için asistana “Bu bağlantıyı hangi madde destekliyor?” diye sorabilirsiniz. <b>Değişiklik öner</b> ile taslak alın. Önizlemeyi kontrol ettikten sonra <b>Değişiklikleri uygula</b> ile onaylayın. <b>Yeni değerlendirme</b> güncel tasarımı inceler.</p></section>
+<section><h2>04 &nbsp; Kaydedin ve kapatın</h2>
+<p><b>Çalışmayı dışa aktar</b> ile proje ZIP’ini saklayın. Başka bir kurulumda <b>Belge aç</b> ile geri yükleyin. Klasörü silmeden veya sürüm değiştirmeden önce yedek alın. Yerel projeler <code>runtime/workbench_data</code>, analiz çıktıları <code>runtime/outputs</code> altında tutulur.</p>
+<p>Uygulamayı durdurmak için konsolda <b>Ctrl+C</b> tuşlarına basın. Tarayıcı sekmesini kapatınca sunucu çalışmaya devam eder.</p></section>
+<section><h2>Sorun yaşarsanız</h2>
+<p>Tarayıcı bir TXT, DOCX veya PDF dosyası seçildikten sonra hata verirse <b>Belge seçenekleri → Yerel belge yolu</b> alanına dosyanın tam Windows yolunu yapıştırın. Windows Dosya Gezgini'nde dosyaya sağ tıklayıp <b>Yol olarak kopyala</b> seçeneğini kullanabilirsiniz.</p>
+<p>8766 portu doluysa uygulama klasöründe PowerShell açıp <code>.\MimariAtolyesi.exe --port 8769</code> çalıştırın. Model yanıtı kesilirse servis kapasitesini ve <b>Çıktı token sınırı</b> ayarını kontrol edip yeni analiz başlatın. Bu değer bir üst sınırdır. JSON biçimlendirme çağrıları daha küçük bütçeler kullanabilir.</p></section></main></html>

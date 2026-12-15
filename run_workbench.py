@@ -88,7 +88,7 @@ def ensure_runtime():
     except (OSError,subprocess.TimeoutExpired):
         result=None
     if result is None or result.returncode!=0 or 'TLS_READY' not in result.stdout:
-        raise SystemExit('Python ortamının güvenli bağlantı kontrolü başarısız. Sunucu başlatılmadı. Resmî Python ile .venv-workbench ortamını kurun; docs/DEGERLENDIRME_TEHSISI_TR.md dosyasındaki adımları izleyin.')
+        raise SystemExit('Python ortamının güvenli bağlantı kontrolü başarısız. Sunucu başlatılmadı. Resmî Python ile .venv-workbench ortamını kurun; README.md dosyasındaki Sorun giderme bölümünü izleyin.')
 
 
 def main():

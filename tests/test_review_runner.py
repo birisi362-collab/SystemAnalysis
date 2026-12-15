@@ -74,6 +74,55 @@ class ReviewRunnerTests(unittest.TestCase):
         self.assertEqual(plan[0]['scope'],'full')
         self.assertEqual(plan[0]['entries'],[vars(e) for e in self.entries])
 
+    def test_scoped_profile_falls_back_only_on_budget_errors_and_keeps_global_inventory(self):
+        entries = [RequirementEntry(f'G-{i}', f'Kısa kayıt {i}.') for i in range(12)]
+        for code in ('CONTEXT_LIMIT', 'TRUNCATED', 'REASONING_EXHAUSTED'):
+            with self.subTest(code=code):
+                client = Mock(calls=[])
+                client.extract_json.side_effect = [LLMError(code, 'limit'), {'findings': []}, {'findings': []}]
+                report = run_review(client, entries, self.arch, lambda _: None, lambda *_: None, scoped=True)
+                self.assertEqual(report['calls'], 3)
+                self.assertEqual(report['whole_review_fallback'], code)
+                self.assertEqual([s['scope'] for s in report['sections']], ['full', 'detail', 'detail'])
+                self.assertCountEqual([rid for s in report['sections'][1:] for rid in s['source_ids']],
+                                      [entry.requirement_id for entry in entries])
+                for call in client.extract_json.call_args_list[1:]:
+                    prompt = call.args[1]
+                    self.assertIn('"components":[]', prompt)
+                    inventory = prompt.split('COMPLETE COMPONENT INVENTORY [id, name]\n', 1)[1].splitlines()[0]
+                    self.assertEqual(json.loads(inventory), [[c.id, c.name] for c in self.arch.components])
+        for code in ('GATEWAY_TIMEOUT', 'RATE_LIMIT'):
+            with self.subTest(code=code):
+                client = Mock(calls=[])
+                client.extract_json.side_effect = LLMError(code, 'stopped')
+                report = run_review(client, entries, self.arch, lambda _: None, lambda *_: None, scoped=True)
+                client.extract_json.assert_called_once()
+                self.assertNotIn('whole_review_fallback', report)
+
+    def test_component_absence_check_preserves_missing_links_and_true_absences(self):
+        present = self.arch.components[0]
+        legacy = finding(f'{present.name} şemada yer almıyor')
+        structured = finding('Bir blok çizilmemiş', missing_component=present.id)
+        unrelated = finding(f'{present.name} ile arşiv arasındaki bağlantı şemada yok')
+        missing = finding('Arşiv sunucusu şemada yok', missing_component='Arşiv sunucusu')
+        for observation in (legacy, structured, unrelated, missing):
+            observation['evidence'] = [dict(requirement_id='G-01', quote=self.entries[0].text)]
+        accepted, excluded = inspect_result(dict(findings=[legacy, structured, unrelated, missing]), self.entries,
+                                             self.arch, lambda _: None, scope_ids={'G-01'})
+        self.assertEqual([f['title'] for f in accepted['findings']], [unrelated['title'], missing['title']])
+        self.assertNotIn('missing_component', accepted['findings'][1])
+        self.assertEqual([e['code'] for e in excluded], ['COMPONENT_PRESENT', 'COMPONENT_PRESENT'])
+        self.assertEqual([e['object_ids'] for e in excluded], [[present.id], [present.id]])
+
+    def test_profile_budget_can_start_directly_with_source_groups(self):
+        client = LLMClient('https://example.test', model='deepseek', whole_review_chars=0)
+        with patch.object(client, 'extract_json', return_value={'findings': []}) as extract:
+            report = run_review(client, self.entries, self.arch, lambda _: None, lambda *_: None,
+                                scoped=client.scoped_review, whole_review_chars=client.whole_review_chars)
+        self.assertEqual(report['sections'][0]['scope'], 'detail')
+        self.assertTrue(report['scoped_review'])
+        extract.assert_called_once()
+
     def test_deadline_cancel_and_worker_failure_keep_completed_results_and_stop_calls(self):
         for code in ('TIME_BUDGET','CANCELLED','TLS_RUNTIME','WORKER_EXIT'):
             with self.subTest(code=code):
@@ -103,6 +152,16 @@ class ReviewRunnerTests(unittest.TestCase):
         self.assertEqual(report['sections'][0]['status'], 'split')
         self.assertTrue(report['sections'][0]['cross_review_incomplete'])
         self.assertEqual(len(report['retry_tasks']), 1)
+
+    def test_free_daily_quota_never_spends_a_second_request(self):
+        client = LLMClient('https://example.test', model='test', max_retries=2)
+        response = Mock(status_code=429, ok=False, headers={})
+        response.json.return_value = {'error': {'message': 'Rate limit exceeded: free-models-per-day.'}}
+        with patch.object(client.session, 'post', return_value=response) as post:
+            with self.assertRaises(LLMError) as raised:
+                client.extract_json('system', 'document')
+        self.assertEqual(raised.exception.code, 'RATE_LIMIT')
+        self.assertEqual(post.call_count, 1)
 
     def test_quota_stops_remaining_calls_and_retry_keeps_completed_section(self):
         tasks = [task('Bir', self.entries), task('İki', self.entries), task('Üç', self.entries)]
@@ -211,6 +270,32 @@ class RecoverableReviewApiTests(unittest.TestCase):
         self.assertEqual([e['code'] for e in detail['review_report']['excluded']], ['QUOTE_MISMATCH'] * 3)
         current = self.client.get('/api/projects/' + self.p['id']).json()
         self.assertEqual(current['state']['architecture'], self.p['state']['architecture'])
+
+    def test_new_review_sends_whole_short_project_and_discards_false_absence(self):
+        source = self.p['state']['source_catalog'][0]
+        name = self.p['state']['architecture']['components'][0]['name']
+        false_absence = finding(f'Şemada {name} yok')
+        false_absence['evidence'] = [dict(requirement_id=source['requirement_id'], quote=source['text'])]
+        with patch('app.workbench.LLMClient') as factory:
+            client = factory.return_value
+            client.scoped_review = True
+            client.calls = []
+            client.extract_json.return_value = dict(findings=[false_absence, finding()])
+            job = self.review()
+            client.extract_json.assert_called_once()
+            prompt = client.extract_json.call_args.args[1]
+            self.assertIn(source['text'], prompt)
+            self.assertIn('"components":[', prompt)
+            self.assertIn('"connections":[', prompt)
+            self.assertNotIn('COMPLETE COMPONENT INVENTORY', prompt)
+        self.assertEqual(job['status'], 'completed', job)
+        self.assertEqual(job['added_findings'], 1)
+        self.assertFalse(job['can_retry_missing'])
+        response = self.client.get(f"/api/jobs/{job['id']}/diagnostics").json()
+        self.assertEqual(response['review_report']['sections'][0]['scope'], 'full')
+        self.assertEqual(response['review_report']['excluded'][0]['code'], 'COMPONENT_PRESENT')
+        project = self.client.get('/api/projects/' + self.p['id']).json()
+        self.assertNotIn(false_absence['title'], [f['title'] for f in project['state']['analysis']['findings']])
 
     def test_invalid_proposal_does_not_edit_design_and_is_not_executable(self):
         bad = finding(proposed_changes=[dict(action='add',kind='connection',id='bad_edge',value=dict(source='A',target='ghost'))])

@@ -14,7 +14,13 @@ import {
   Lightbulb,
 } from "lucide-react";
 import { Button, Field, cats, types } from "./workspace-ui.jsx";
-import { sourceName, objectName, readableText } from "./review-labels.js";
+import {
+  componentName,
+  connectionName,
+  sourceName,
+  objectName,
+  readableText,
+} from "./review-labels.js";
 import { topicPresentation, topicState } from "./topic-presentation.js";
 
 export function DocumentPanel({
@@ -39,12 +45,13 @@ export function DocumentPanel({
       }),
     );
   }, [sourceId]);
-  const sources = project.original.source_catalog;
+  const sources =
+    project.state.source_catalog || project.original.source_catalog;
   return (
     <aside className="document-panel">
       <header className="panel-heading">
         <span className="eyebrow">
-          <BookOpen size={14} /> KAYNAK BELGE
+          <BookOpen size={14} /> TİD ÇALIŞMA SÜRÜMÜ
         </span>
         <h2>{project.original.run_metadata?.input_name || project.name}</h2>
         <label className="panel-search">
@@ -152,7 +159,7 @@ export function DocumentPanel({
   );
 }
 
-export function ObjectFields({ kind, value, onChange, components }) {
+export function ObjectFields({ kind, value, onChange, components, project }) {
   const set = (k, v) => onChange({ ...value, [k]: v });
   return (
     <>
@@ -161,7 +168,7 @@ export function ObjectFields({ kind, value, onChange, components }) {
           <Field label="Bileşen adı">
             <input
               required
-              value={value.name || ""}
+              value={readableText(value.name, project)}
               onChange={(e) => set("name", e.target.value)}
             />
           </Field>
@@ -189,7 +196,7 @@ export function ObjectFields({ kind, value, onChange, components }) {
               <option value="">Bileşen seçin</option>
               {components.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name || "Yeni bileşen"}
+                  {c.name ? componentName(c) : "Yeni bileşen"}
                 </option>
               ))}
             </select>
@@ -203,7 +210,7 @@ export function ObjectFields({ kind, value, onChange, components }) {
               <option value="">Bileşen seçin</option>
               {components.map((c) => (
                 <option key={c.id} value={c.id}>
-                  {c.name || "Yeni bileşen"}
+                  {c.name ? componentName(c) : "Yeni bileşen"}
                 </option>
               ))}
             </select>
@@ -246,7 +253,7 @@ export function ObjectFields({ kind, value, onChange, components }) {
             </Field>
             <Field label="Arayüz">
               <input
-                value={value.protocol || ""}
+                value={readableText(value.protocol, project)}
                 onChange={(e) => set("protocol", e.target.value)}
                 placeholder="Belirtilmemiş"
               />
@@ -254,7 +261,7 @@ export function ObjectFields({ kind, value, onChange, components }) {
           </div>
           <Field label="Bağlantı etiketi">
             <input
-              value={value.label || ""}
+              value={readableText(value.label, project)}
               onChange={(e) => set("label", e.target.value)}
             />
           </Field>
@@ -263,7 +270,7 @@ export function ObjectFields({ kind, value, onChange, components }) {
       <Field label="Açıklama">
         <textarea
           rows={3}
-          value={value.description || ""}
+          value={readableText(value.description, project)}
           onChange={(e) => set("description", e.target.value)}
         />
       </Field>
@@ -296,9 +303,9 @@ export function EvidenceList({ project, evidence = [], onSource, onRemove }) {
           </div>
           <blockquote>
             {e.quote ||
-              project.original.source_catalog.find(
-                (s) => s.requirement_id === e.requirement_id,
-              )?.text ||
+              (
+                project.state.source_catalog || project.original.source_catalog
+              ).find((s) => s.requirement_id === e.requirement_id)?.text ||
               "Kaynak metin bulunamadı."}
           </blockquote>
         </div>
@@ -353,7 +360,9 @@ export function EntityPanel({
       </div>
       <h2>
         {kind === "component"
-          ? value.name || "Yeni bileşen"
+          ? value.name
+            ? componentName(value)
+            : "Yeni bileşen"
           : editing && !draft.original
             ? "Yeni bağlantı"
             : objectName(project, value.id)}
@@ -404,6 +413,7 @@ export function EntityPanel({
           }}
         >
           <ObjectFields
+            project={project}
             kind={kind}
             value={value}
             components={project.state.architecture.components}
@@ -451,12 +461,12 @@ export function EntityPanel({
       ) : (
         <>
           <p className="object-description">
-            {value.description || "Açıklama eklenmemiş."}
+            {readableText(value.description, project) || "Açıklama eklenmemiş."}
           </p>
           {kind === "connection" && (
             <div className="inline">
               <p className="badge teal">
-                {value.protocol || types[value.type]}
+                {readableText(value.protocol || types[value.type], project)}
               </p>
               <span className="badge">
                 {value.direction === "bidirectional"
@@ -484,6 +494,15 @@ export function EntityPanel({
               <MessageSquare size={17} />
             </button>
           </div>
+          {!!project.state.stale_links?.[kind + ":" + value.id]?.length && (
+            <p className="source-stale">
+              TİD dayanağı değişti:{" "}
+              {project.state.stale_links[kind + ":" + value.id]
+                .map((id) => sourceName(project, id))
+                .join(", ")}
+              . Eski alıntıları güncel TİD ile karşılaştırıp düzenleyin.
+            </p>
+          )}
           <h4>Bu öğe nereden çıkarıldı?</h4>
           <EvidenceList
             {...{ project, onSource }}
@@ -576,7 +595,7 @@ export function Suggestions({ project, activeId, onTopic, onNewFinding }) {
                     onClick={() => onTopic(t.id)}
                   >
                     <span>
-                      <strong>{p.question}</strong>
+                      <strong>{readableText(p.question, project)}</strong>
                       <small>
                         {t.status === "reopened"
                           ? "Bilgi değişti · yeniden incele"
@@ -668,8 +687,8 @@ export function TopicPanel({
           </button>
         </div>
       </div>
-      <h2>{presentation.question}</h2>
-      <p>{presentation.reason}</p>
+      <h2>{readableText(presentation.question, project)}</h2>
+      <p>{readableText(presentation.reason, project)}</p>
       <details className="model-note">
         <summary>Neden önerildi?</summary>
         <p>{readableText(finding.description, project)}</p>
@@ -723,7 +742,10 @@ export function TopicPanel({
           <ul>
             {proposal.changed_objects?.map((c) => (
               <li key={c.id}>
-                {c.after?.name || c.before?.name || objectName(project, c.id)}:{" "}
+                {c.after?.name || c.before?.name
+                  ? componentName(c.after || c.before)
+                  : objectName(project, c.id)}
+                :{" "}
                 {c.after
                   ? c.before
                     ? "Bilgileri değişti"
@@ -773,14 +795,15 @@ export function TopicPanel({
                       : "Düzenle"}{" "}
                   ·{" "}
                   {c.kind === "component"
-                    ? value.name || "Bileşen"
-                    : "Bağlantı"}
+                    ? componentName(value)
+                    : connectionName(value, allComponents)}
                 </summary>
                 {c.action === "remove" ? (
                   <p>{objectName(project, c.id)}</p>
                 ) : (
                   <>
                     <ObjectFields
+                      project={project}
                       kind={c.kind}
                       value={value}
                       components={allComponents}
@@ -919,7 +942,12 @@ export function TopicPanel({
       {topic.decision && (
         <details className="previous-decision">
           <summary>Önceki karar</summary>
-          <p>{topic.decision.note}</p>
+          {topic.decision.stale && (
+            <p className="notice amber">
+              {readableText(topic.decision.stale_reason, project)}
+            </p>
+          )}
+          <p>{readableText(topic.decision.note, project)}</p>
           <small>
             {topic.decision.actor} ·{" "}
             {new Date(topic.decision.at).toLocaleString("tr-TR")}

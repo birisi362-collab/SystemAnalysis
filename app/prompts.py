@@ -34,7 +34,9 @@ CORE RULES
 8. Use stable snake_case IDs.
 9. External systems belong in category `external` only when they are outside the modeled system boundary.
 10. Do not assume a missing connection is present just because it would be normal engineering practice.
-11. Preserve ambiguity in `assumptions` rather than silently resolving it.
+11. Preserve ambiguity in `assumptions` rather than silently resolving it. Write every assumption
+    in Turkish, including when the source is in another language. Keep official names and
+    protocol identifiers as written in the source, and keep evidence quotes verbatim.
 12. A behavior or data product implies an architectural interface only when the source requires an
     interaction across modeled components or the system boundary at the document's level of detail.
     Do not invent endpoints or interfaces from a component's internal behavior.
@@ -139,12 +141,8 @@ SOURCE REQUIREMENTS
 {catalog}
 ===================
 
-Before producing JSON, perform an internal checklist for every connection:
-- identify the literal source and target from the sentence meaning;
-- identify any explicit protocol/interface;
-- attach the exact requirement ID as evidence;
-- do not omit a named protocol.
-Then return ONLY valid JSON with this structure:
+Use the source names in their original language. Preserve distinct flows, their directions, protocols and exact evidence.
+Return only valid JSON with this structure:
 {{
   "system_name": "string",
   "purpose": "string or null",
@@ -212,6 +210,7 @@ Return ONLY valid JSON with this structure:
       "type": "contradiction|missing_interface|missing_connection|ambiguous|traceability|classification|other",
       "title": "short title",
       "description": "specific evidence-backed explanation",
+      "missing_component": "exact component name or ID if claiming it is absent from the diagram, otherwise null",
       "evidence": [
         {{"requirement_id": "REQ-3.1", "quote": "short quote"}}
       ],
