@@ -287,7 +287,7 @@ class ModelIsolationApiTests(unittest.TestCase):
         self.assertEqual(json.loads(saved)['metadata']['extraction_prompt_version'], 'whole-document')
         self.assertEqual(len(json.loads(diagnostics)['transport_calls']), 1)
 
-    def test_adaptive_extraction_retries_visible_truncation_and_resumes_remaining_groups(self):
+    def test_adaptive_extraction_uses_profile_limit_and_resumes_remaining_groups(self):
         source = self.root/'resume.txt'
         source.write_text('\n'.join(f'G-{i}: Sayaç {i} ölçümü kaydedecektir.' for i in range(1, 5)), encoding='utf-8')
         observed = []
@@ -304,12 +304,11 @@ class ModelIsolationApiTests(unittest.TestCase):
             answer = 'SYS | Ölçüm\n' + '\n'.join(
                 f"UNIT | meter{row['id'][-1]} | Sayaç {row['id'][-1]} | component | {row['id']} | {row['text']}"
                 for row in rows)
-            finish = 'length' if ids[0] == 'G-1' and payload['max_tokens'] == 8192 else 'stop'
-            return [{'choices': [{'delta': {'content': answer}, 'finish_reason': finish}]}, b'[DONE]']
+            return [{'choices': [{'delta': {'content': answer}, 'finish_reason': 'stop'}]}, b'[DONE]']
 
         self.events = events
         settings = {'profile': 'internal_deepseek', 'base_url': self.url, 'model': 'fixture',
-                    'two_pass': False, 'request_timeout': 2, 'analysis_timeout': 0, 'max_tokens': 12288}
+                    'two_pass': False, 'request_timeout': 2, 'analysis_timeout': 0, 'max_tokens': 32000}
         start = self.client.post('/api/analysis', headers=self.headers, json={**settings, 'input_path': str(source)})
         self.assertEqual(start.status_code, 200, start.text)
         first = self.wait_job(start.json()['id'])
@@ -319,9 +318,8 @@ class ModelIsolationApiTests(unittest.TestCase):
         self.assertEqual(first['request_timeout'], 2)
         self.assertNotIn('source_path', first)
         self.assertEqual(observed, [
-            (['G-1', 'G-2', 'G-3'], 8192, 'low'),
-            (['G-1', 'G-2', 'G-3'], 12288, 'low'),
-            (['G-4'], 8192, 'low'),
+            (['G-1', 'G-2', 'G-3'], 32000, 'low'),
+            (['G-4'], 32000, 'low'),
         ])
         pause = False
         second = self.client.post('/api/analysis', headers=self.headers, json={**settings, 'resume_job_id': first['id']})
@@ -329,7 +327,7 @@ class ModelIsolationApiTests(unittest.TestCase):
         final = self.wait_job(second.json()['id'])
         self.assertEqual(final['status'], 'completed', final)
         self.assertFalse(final['can_resume_extraction'])
-        self.assertEqual(observed[3:], [(['G-4'], 8192, 'low')])
+        self.assertEqual(observed[2:], [(['G-4'], 32000, 'low')])
         project = self.client.get('/api/projects/' + final['project_id']).json()
         self.assertEqual([c['name'] for c in project['state']['architecture']['components']],
                          [f'Sayaç {i}' for i in range(1, 5)])

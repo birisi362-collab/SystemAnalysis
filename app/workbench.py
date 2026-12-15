@@ -251,7 +251,7 @@ def create_app(data_dir=None, dist_dir=None):
                 runs.append(dict(path=str(path.parent), name=data['architecture']['system_name'], run=path.parent.name, model=data.get('run_metadata', {}).get('settings', {}).get('model', 'Bilinmiyor')))
             except (OSError, ValueError, KeyError):
                 continue
-        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='2.0', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
+        return dict(token=token, projects=store.list(), runs=runs, profiles=profiles(), jobs=[job_view(j) for j in store.jobs()], root=str(ROOT), version='1.0', demo_input=str(ROOT/'examples/iha_rad_sample.txt'))
 
     @api.get('/api/projects')
     def projects():

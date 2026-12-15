@@ -9,6 +9,12 @@ Mimari Atölyesi, Teknik İster Dokümanı’ndan (TİD) düzenlenebilir bir sis
 
 ## Windows kurulumu
 
+**Taşınabilir 1.0 paketi.** Windows x64 için ZIP arşivinin tamamını yazılabilir bir klasöre çıkarıp `MimariAtolyesi.exe` dosyasını açın. `runtime` klasörünü EXE ile birlikte tutun. [Kullanım kılavuzu](packaging/Kullanim-Kilavuzu-1.0.html) arşivde de bulunur. Veri ve çıktı klasörleri bu sürümde `runtime` altındadır. İsteğe bağlı SVG üretimi için Graphviz ayrıca gerekir.
+
+**Paket üretimi.** Temiz kaynak kopyasında Python 3.12, uv ve Go kurulu geliştirme ortamından `python packaging/build.py` çalıştırın. Dağıtımdan önce Windows üzerinde çevrimdışı örneği ve onaylı model bağlantısını sınayın.
+
+### Kaynaktan çalıştırma
+
 Windows’ta doğrulanan Python sürümü **3.12**’dir. Git ile aşağıdaki sürüm dalını indirin. Uygulamayı kullanmak için gerekli arayüz derlemesi depoda bulunur.
 
 ```powershell

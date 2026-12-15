@@ -260,12 +260,7 @@ def extract_fragment(group, known, call, progress, staged, *, adaptive=False, to
 
     notes = saved_notes
     if notes is None:
-        response = (call(NOTES_SYSTEM, prompt, stage='notes', token_limit=8192)
-                    if adaptive and token_ceiling and token_ceiling > 8192
-                    else call(NOTES_SYSTEM, prompt, stage='notes'))
-        if response.get('partial') and adaptive and token_ceiling and token_ceiling > 8192:
-            progress(f'Görünür çıktı kesildi. Grup {token_ceiling:,} token tavanıyla bir kez deneniyor.')
-            response = call(NOTES_SYSTEM, prompt, stage='notes', token_limit=token_ceiling)
+        response = call(NOTES_SYSTEM, prompt, stage='notes')
         if response.get('partial'):
             raise LLMError('TRUNCATED', 'İlk mimari notları tamamlanamadı.')
         notes = response['answer'].strip()
@@ -310,7 +305,7 @@ def extract_fragment(group, known, call, progress, staged, *, adaptive=False, to
 
 
 def extract_groups(entries, call, progress, incomplete_groups=None, *, checkpoint=None, quality_notes=None,
-                   staged=False, adaptive=False, token_ceiling=None, resume=None, save_state=None, initial_group_size=EXTRACTION_GROUP_SIZE):
+                   staged=False, adaptive=False, resume=None, save_state=None, initial_group_size=EXTRACTION_GROUP_SIZE):
     resume = resume or {}
     pending = deque([[RequirementEntry(**entry) for entry in group] for group in resume['pending']]
                     if resume else planned_groups(entries, adaptive, initial_group_size))
@@ -403,7 +398,7 @@ def extract_groups(entries, call, progress, incomplete_groups=None, *, checkpoin
 
         try:
             part, notes = extract_fragment(group, merged.components if merged else (), call, progress, staged,
-                                           adaptive=adaptive, token_ceiling=token_ceiling, saved_notes=saved_notes.get(notes_key),
+                                           adaptive=adaptive, saved_notes=saved_notes.get(notes_key),
                                            remember_notes=remember if save_state else None)
         except LLMError as error:
             if error.code in PAUSE_ERRORS and (partial_fragments or (merged and merged.components)) and incomplete_groups is not None:

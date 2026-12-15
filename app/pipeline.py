@@ -118,7 +118,7 @@ def run(input_path,output_dir,llm,two_pass=True,progress=None,max_input_chars=No
 
             arch = extract_groups(entries, call, note, incomplete_groups, checkpoint=save_architecture,
                                   quality_notes=metadata['extraction_quality_notes'], staged=staged_extraction,
-                                  adaptive=adaptive, token_ceiling=getattr(llm, 'max_tokens', None),
+                                  adaptive=adaptive,
                                   resume=snapshot, save_state=save_state,
                                   initial_group_size=8 if 'nemotron' in str(getattr(llm, 'model', '')).lower() else 3)
         elif not scoped:
